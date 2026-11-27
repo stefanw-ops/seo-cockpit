@@ -1,0 +1,38 @@
+name: sync
+
+# Starts only on a schedule or by hand. Never on pushes or pull requests.
+on:
+  schedule:
+    - cron: '17 4 * * *'   # 04:17 UTC every night
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Uppgift'
+        type: choice
+        options: [check, setup]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cockpit
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Run task
+        env:
+          TASK: ${{ inputs.task || 'check' }}
+          GSC_SA_KEY_B64: ${{ secrets.GSC_SA_KEY_B64 }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+          CF_D1_TOKEN: ${{ secrets.CF_D1_TOKEN }}
+        run: node src/cli.js "$TASK"

@@ -1,0 +1,10 @@
+{
+  "name": "seo-cockpit",
+  "private": true,
+  "type": "module",
+  "description": "Nightly Search Console collection into Cloudflare D1.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

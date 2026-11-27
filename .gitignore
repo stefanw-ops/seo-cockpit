@@ -1,0 +1,13 @@
+# Never commit keys or data. This repo is public.
+*.json
+!package.json
+*.pem
+*.key
+*.b64
+.env
+.env.*
+*.csv
+*.sqlite
+*.db
+data/
+node_modules/
