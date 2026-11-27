@@ -114,6 +114,25 @@ test('a stored day matches the source exactly, and storing it again adds no dupl
   assert.deepEqual({ ...row }, { url: 'https://x.example/se/p1', market: 'se', device: 'm', country: 'swe' });
 });
 
+test('storing a day stays fast when a site already has many pages (D1 CPU limit)', { skip }, async () => {
+  const db = await freshDb();
+  await db.query("INSERT INTO sites (property) VALUES ('sc-domain:x.example')");
+  const ins = db.raw.prepare('INSERT INTO pages (site_id, url) VALUES (1, ?)');
+  const qins = db.raw.prepare('INSERT INTO queries (site_id, query) VALUES (1, ?)');
+  db.raw.exec('BEGIN');
+  for (let i = 0; i < 20000; i++) { ins.run(`https://x.example/p${i}`); qins.run(`term ${i}`); }
+  db.raw.exec('COMMIT');
+  const day = {
+    pages: Array.from({ length: 1000 }, (_, i) => [`https://x.example/p${i * 7}`, 'swe', 'm', 1, 2, 3]),
+    queries: Array.from({ length: 1000 }, (_, i) => [`https://x.example/p${i * 7}`, `term ${i * 13}`, 'swe', 'm', 1, 2, 3]),
+  };
+  const t = performance.now();
+  await storeDay(db, 1, '2026-11-20', day, 'now');
+  const ms = performance.now() - t;
+  assert.ok(ms < 1000, `storeDay took ${Math.round(ms)} ms`);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM query_page_day WHERE page_id IS NOT NULL AND query_id IS NOT NULL').get().n, 1000);
+});
+
 test('plan: recent days newest first, then history oldest first, done days skipped', { skip }, async () => {
   const db = await freshDb();
   await db.query("INSERT INTO sites (property) VALUES ('sc-domain:a.example'), ('sc-domain:b.example')");

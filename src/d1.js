@@ -18,9 +18,11 @@ export function createD1({ accountId, databaseId, token }, fetchImpl = fetch) {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ sql, params }),
       });
-      // Retry brief overloads; never retry a 4xx, which includes the daily limit.
-      if (res.status >= 500 && attempt < 3) {
-        await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
+      // Retry brief overloads and the API's request-rate limit (honouring
+      // Retry-After). Other 4xx errors, including the daily limit, are final.
+      if ((res.status >= 500 || res.status === 429) && attempt < 3) {
+        const retryAfter = Number(res.headers?.get?.('retry-after')) || 0;
+        await new Promise((r) => setTimeout(r, Math.max(retryAfter * 1000, 5000 * 2 ** attempt)));
         continue;
       }
       break;

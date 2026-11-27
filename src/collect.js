@@ -91,30 +91,33 @@ export async function storeDay(db, siteId, date, day, nowIso) {
     );
   }
 
+  // Ids are looked up with scalar subqueries, one index lookup per row.
+  // A JOIN here lets SQLite scan every page of the site for each row, which
+  // exceeded D1's CPU limit once a site had a few thousand pages.
   for (const part of chunks(day.pages)) {
     await db.query(
       `INSERT INTO page_day (site_id, date, page_id, country, device, clicks, impressions, pos_sum)
-       SELECT ?, ?, p.id,
+       SELECT ?, ?,
+              (SELECT id FROM pages WHERE site_id = ? AND url = json_extract(j.value, '$[0]')),
               json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
               json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]')
        FROM json_each(?) j
-       JOIN pages p ON p.site_id = ? AND p.url = json_extract(j.value, '$[0]')
        WHERE true ON CONFLICT DO NOTHING`,
-      [siteId, date, JSON.stringify(part), siteId],
+      [siteId, date, siteId, JSON.stringify(part)],
     );
   }
 
   for (const part of chunks(day.queries)) {
     await db.query(
       `INSERT INTO query_page_day (site_id, date, page_id, query_id, country, device, clicks, impressions, pos_sum)
-       SELECT ?, ?, p.id, q.id,
+       SELECT ?, ?,
+              (SELECT id FROM pages WHERE site_id = ? AND url = json_extract(j.value, '$[0]')),
+              (SELECT id FROM queries WHERE site_id = ? AND query = json_extract(j.value, '$[1]')),
               json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]'),
               json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'), json_extract(j.value, '$[6]')
        FROM json_each(?) j
-       JOIN pages p ON p.site_id = ? AND p.url = json_extract(j.value, '$[0]')
-       JOIN queries q ON q.site_id = ? AND q.query = json_extract(j.value, '$[1]')
        WHERE true ON CONFLICT DO NOTHING`,
-      [siteId, date, JSON.stringify(part), siteId, siteId],
+      [siteId, date, siteId, siteId, JSON.stringify(part)],
     );
   }
 
