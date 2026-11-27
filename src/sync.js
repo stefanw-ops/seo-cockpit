@@ -58,12 +58,20 @@ export async function runSync(db, gsc, opts = {}) {
   const work = await planWork(db, gsc, sites, todayStr);
   log('Plan klar', { sites: sites.length, days_missing: work.length });
 
-  let used = await usedToday(db, todayStr);
+  // D1's daily limit resets at midnight UTC, so usage is counted per UTC day
+  // as the run goes, not per run.
+  const clock = opts.today ? () => opts.today : today;
+  let usageDay = clock();
+  let used = await usedToday(db, usageDay);
   const totals = { days: 0, page_rows: 0, query_rows: 0, errors: 0 };
   let stopReason = 'done';
 
   for (const item of work) {
     if (Date.now() > deadline) { stopReason = 'time_limit'; break; }
+    if (clock() !== usageDay) {
+      usageDay = clock();
+      used = await usedToday(db, usageDay);
+    }
     const startedAt = new Date().toISOString();
     let day;
     try {
@@ -84,7 +92,7 @@ export async function runSync(db, gsc, opts = {}) {
     await writeLog({ task: 'day', siteId: item.site.id, date: item.date, status: 'ok',
       rows: day.pages.length + day.queries.length, startedAt });
     const written = db.stats.rowsWritten - before;
-    await addUsage(db, todayStr, written);
+    await addUsage(db, usageDay, written);
     used += written;
 
     totals.days += 1;
