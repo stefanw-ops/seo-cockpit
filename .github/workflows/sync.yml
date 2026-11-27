@@ -9,8 +9,12 @@ on:
       task:
         description: 'Uppgift'
         type: choice
-        options: [check, setup]
-        default: check
+        options: [sync, check, setup, redo]
+        default: sync
+      date:
+        description: 'Datum för redo (ÅÅÅÅ-MM-DD)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -22,7 +26,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -30,7 +34,8 @@ jobs:
 
       - name: Run task
         env:
-          TASK: ${{ inputs.task || 'check' }}
+          TASK: ${{ inputs.task || 'sync' }}
+          REDO_DATE: ${{ inputs.date }}
           GSC_SA_KEY_B64: ${{ secrets.GSC_SA_KEY_B64 }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}

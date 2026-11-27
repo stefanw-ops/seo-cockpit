@@ -85,7 +85,7 @@ Klistra in som värde för `GSC_SA_KEY_B64`. **Radera sedan JSON-filen och töm 
 
    ```
    Startar task=setup
-   Schema klart statements=15
+   Schema klart statements=18
    Sajtlista uppdaterad domain_properties=N new_sites=N active_sites=N skipped_url_prefix=0
    Search Console nås properties=N restricted=N too_much_access=0 lost_access=0
    Rad skriven i sync_log

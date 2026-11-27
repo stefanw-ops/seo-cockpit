@@ -57,8 +57,6 @@ CREATE TABLE IF NOT EXISTS query_page_day (
   PRIMARY KEY (site_id, date, page_id, query_id, country, device)
 ) WITHOUT ROWID
 ;;
-CREATE INDEX IF NOT EXISTS query_page_day_query ON query_page_day (site_id, query_id, date)
-;;
 CREATE TABLE IF NOT EXISTS index_status (
   page_id        INTEGER PRIMARY KEY REFERENCES pages(id),
   verdict        TEXT,

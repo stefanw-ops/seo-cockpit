@@ -8,22 +8,38 @@ export function createD1({ accountId, databaseId, token }, fetchImpl = fetch) {
     throw new SafeError('Secrets CF_ACCOUNT_ID, CF_D1_DATABASE_ID eller CF_D1_TOKEN saknas');
   }
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`;
+  const stats = { rowsWritten: 0, rowsRead: 0, queries: 0 };
 
   async function query(sql, params = []) {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ sql, params }),
-    });
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ sql, params }),
+      });
+      // Retry brief overloads; never retry a 4xx, which includes the daily limit.
+      if (res.status >= 500 && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
+        continue;
+      }
+      break;
+    }
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch { data = null; }
     if (!res.ok || !data?.success) {
-      throw new SafeError(`D1 svarade med fel (HTTP ${res.status})`, text);
+      const err = new SafeError(`D1 svarade med fel (HTTP ${res.status})`, text);
+      err.source = 'd1';
+      throw err;
     }
     const first = data.result?.[0] ?? {};
-    return { rows: first.results ?? [], meta: first.meta ?? {} };
+    const meta = first.meta ?? {};
+    stats.rowsWritten += meta.rows_written ?? 0;
+    stats.rowsRead += meta.rows_read ?? 0;
+    stats.queries += 1;
+    return { rows: first.results ?? [], meta };
   }
 
-  return { query };
+  return { query, stats };
 }

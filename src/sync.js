@@ -1,0 +1,102 @@
+// Nightly collection with a write budget.
+//
+// Order of work:
+//   1. Recent days: any missing day in the last week, for every site.
+//   2. History: every other missing day, OLDEST FIRST across all sites.
+//      Search Console drops one day of history every day, so the oldest
+//      missing day is always the one most at risk.
+// The run stops when today's D1 write budget or the time limit is reached;
+// the next run carries on where this one stopped.
+
+import { log } from './log.js';
+import { today, addDays, dateRange } from './dates.js';
+import { latestFinalDate, fetchDay, storeDay, estimateWrites } from './collect.js';
+
+export const HISTORY_DAYS = 490;   // a little over 16 months; days Google no longer has come back empty
+const RECENT_DAYS = 7;
+
+async function usedToday(db, day) {
+  const { rows } = await db.query('SELECT rows_written FROM d1_usage WHERE day = ?', [day]);
+  return rows[0]?.rows_written ?? 0;
+}
+
+async function addUsage(db, day, n) {
+  await db.query(
+    `INSERT INTO d1_usage (day, rows_written) VALUES (?, ?)
+     ON CONFLICT (day) DO UPDATE SET rows_written = rows_written + excluded.rows_written`,
+    [day, n],
+  );
+}
+
+export async function planWork(db, gsc, sites, todayStr) {
+  const recent = [];
+  const history = [];
+  for (const site of sites) {
+    const latest = await latestFinalDate(gsc, site.property, todayStr, addDays);
+    if (!latest) continue;
+    const { rows } = await db.query('SELECT date FROM site_days WHERE site_id = ?', [site.id]);
+    const done = new Set(rows.map((r) => r.date));
+    const recentFrom = addDays(latest, -(RECENT_DAYS - 1));
+    for (const date of dateRange(addDays(latest, -(HISTORY_DAYS - 1)), latest)) {
+      if (done.has(date)) continue;
+      (date >= recentFrom ? recent : history).push({ site, date });
+    }
+  }
+  // Newest first for recent days, oldest first for history; sites interleaved.
+  recent.sort((a, b) => (b.date.localeCompare(a.date) || a.site.id - b.site.id));
+  history.sort((a, b) => (a.date.localeCompare(b.date) || a.site.id - b.site.id));
+  return [...recent, ...history];
+}
+
+export async function runSync(db, gsc, opts = {}) {
+  const todayStr = opts.today ?? today();
+  const budget = opts.budget ?? 80000;
+  const deadline = Date.now() + (opts.maxMinutes ?? 150) * 60_000;
+  const writeLog = opts.writeLog ?? (async () => {});
+
+  const { rows: sites } = await db.query('SELECT id, property FROM sites WHERE active = 1 ORDER BY id');
+  const work = await planWork(db, gsc, sites, todayStr);
+  log('Plan klar', { sites: sites.length, days_missing: work.length });
+
+  let used = await usedToday(db, todayStr);
+  const totals = { days: 0, page_rows: 0, query_rows: 0, errors: 0 };
+  let stopReason = 'done';
+
+  for (const item of work) {
+    if (Date.now() > deadline) { stopReason = 'time_limit'; break; }
+    const startedAt = new Date().toISOString();
+    let day;
+    try {
+      day = await fetchDay(gsc, item.site.property, item.date);
+    } catch (err) {
+      totals.errors += 1;
+      await writeLog({ task: 'day', siteId: item.site.id, date: item.date, status: 'error',
+        error: `${err.safeMessage}: ${err.detail ?? ''}`, startedAt });
+      log('Hämtning misslyckades', { site: item.site.id });
+      if (totals.errors >= 5) { stopReason = 'too_many_errors'; break; }
+      continue;
+    }
+
+    if (used + estimateWrites(day) > budget) { stopReason = 'budget'; break; }
+
+    const before = db.stats.rowsWritten;
+    await storeDay(db, item.site.id, item.date, day, new Date().toISOString());
+    await writeLog({ task: 'day', siteId: item.site.id, date: item.date, status: 'ok',
+      rows: day.pages.length + day.queries.length, startedAt });
+    const written = db.stats.rowsWritten - before;
+    await addUsage(db, todayStr, written);
+    used += written;
+
+    totals.days += 1;
+    totals.page_rows += day.pages.length;
+    totals.query_rows += day.queries.length;
+  }
+
+  log('Insamling klar', {
+    ...totals,
+    days_left: work.length - totals.days,
+    rows_written_today: used,
+    stopped: stopReason,
+  });
+  return { ...totals, left: work.length - totals.days, used, stopReason };
+}

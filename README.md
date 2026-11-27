@@ -7,17 +7,31 @@ Koden är publik. Nycklar, data och listan över sajter finns aldrig i repot.
 
 ## Status
 
-Fas 0 (uppsättning). Workflowet kan skapa databasschemat, registrera alla
-domän-properties som tjänstekontot kan läsa och göra en testinloggning.
+Fas 1 (insamling). Varje natt hämtas saknade dagar för alla sajter, och
+historiken fylls på äldst först tills 16 månader bakåt finns.
 
 ## Uppgifter
 
 | Uppgift | Vad den gör |
 |---|---|
-| `setup` | Skapar eller uppdaterar schemat, lägger in nya domän-properties i `sites`, kör sedan `check` |
+| `sync` | Nattkörningen: uppdaterar schemat, plockar upp nya properties, kontrollerar behörigheten och hämtar saknade dagar inom dagens skrivbudget |
+| `setup` | Uppdaterar schemat, lägger in nya domän-properties i `sites`, kör sedan `check` |
 | `check` | Loggar in mot Search Console och D1, kontrollerar att behörigheten bara är *Begränsad*, skriver en rad i `sync_log` |
+| `redo` | Hämtar ett datum igen för alla sajter. Används för att visa att en omkörning inte ger dubbletter |
 
-Kör via **Actions → sync → Run workflow**. Schemat kör `check` varje natt 04:17 UTC.
+Kör via **Actions → sync → Run workflow**. Schemat kör `sync` varje natt 04:17 UTC.
+
+## Insamlingen
+
+- Två nivåer per sajt och dag: per sida (`page_day`, sanna totaler) och per
+  sökfråga och sida (`query_page_day`, detaljer). Båda med land och enhet.
+- Bara slutgiltig data. En dag lagras genom att först radera det som finns för
+  sajten och dagen, så en omkörning ger aldrig dubbletter. Dagen markeras klar
+  i `site_days` först när allt är skrivet.
+- Ordning: senaste veckans saknade dagar först, sedan historiken äldst först,
+  eftersom Google tar bort en dag i taget i andra änden.
+- Körningen stannar innan D1:s gratisgräns (100 000 skrivna rader per dygn).
+  Budgeten är 80 000 och mäts med D1:s egna siffror i `d1_usage`.
 
 ## Secrets
 

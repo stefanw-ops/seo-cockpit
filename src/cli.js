@@ -1,17 +1,21 @@
 // Entry point: node src/cli.js <task>
 //
-// Tasks in phase 0:
-//   setup  Create or update the database schema, register every domain property
-//          the service account can read, then run `check`.
-//   check  Log in to Search Console and D1, verify read-only access, write one
-//          row to sync_log.
+//   sync   Nightly run: update the schema, pick up new properties, check access,
+//          then collect missing days within today's write budget.
+//   setup  Update the schema, pick up new properties, check access.
+//   check  Log in to Search Console and D1, verify read-only access.
+//   redo   Fetch one day again for every site (REDO_DATE=YYYY-MM-DD).
+//          Used to prove that a re-run creates no duplicates.
 
 import { log, SafeError } from './log.js';
 import { readServiceAccount, getAccessToken, createGsc } from './gsc.js';
 import { createD1 } from './d1.js';
 import { loadMigrations } from './migrate.js';
+import { runSync } from './sync.js';
+import { fetchDay, storeDay } from './collect.js';
+import { isValidDate } from './dates.js';
 
-const TASKS = new Set(['setup', 'check']);
+const TASKS = new Set(['sync', 'setup', 'check', 'redo']);
 const RUN_ID = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
 
 function env() {
@@ -22,16 +26,22 @@ function env() {
       databaseId: process.env.CF_D1_DATABASE_ID,
       token: process.env.CF_D1_TOKEN,
     },
+    budget: Number(process.env.D1_WRITE_BUDGET) || 80000,
+    maxMinutes: Number(process.env.MAX_MINUTES) || 150,
+    redoDate: process.env.REDO_DATE,
   };
 }
 
-async function writeLog(db, entry) {
-  await db.query(
-    `INSERT INTO sync_log (run_id, task, site_id, date, rows, status, error, started_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [RUN_ID, entry.task, entry.siteId ?? null, entry.date ?? null, entry.rows ?? null,
-      entry.status, entry.error ?? null, entry.startedAt],
-  );
+export function makeWriteLog(db) {
+  return async (entry) => {
+    await db.query(
+      `INSERT INTO sync_log (run_id, task, site_id, date, rows, status, error, started_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [RUN_ID, entry.task, entry.siteId ?? null, entry.date ?? null, entry.rows ?? null,
+        entry.status, entry.error ? String(entry.error).slice(0, 1000) : null,
+        entry.startedAt, new Date().toISOString()],
+    );
+  };
 }
 
 export async function migrate(db) {
@@ -61,7 +71,7 @@ export async function discover(db, entries) {
   });
 }
 
-export async function check(db, entries, startedAt) {
+export async function check(db, entries, startedAt, writeLog = makeWriteLog(db)) {
   const readable = entries.filter((e) => e.permissionLevel !== 'siteUnverifiedUser');
   const tooMuch = readable.filter((e) => e.permissionLevel !== 'siteRestrictedUser');
 
@@ -83,35 +93,56 @@ export async function check(db, entries, startedAt) {
     );
   }
 
-  await writeLog(db, { task: 'check', rows: readable.length, status: 'ok', startedAt });
+  await writeLog({ task: 'check', rows: readable.length, status: 'ok', startedAt });
   log('Rad skriven i sync_log');
+}
+
+export async function redo(db, gsc, date, writeLog) {
+  if (!isValidDate(date)) throw new SafeError('REDO_DATE måste vara ett datum, ÅÅÅÅ-MM-DD');
+  const { rows: sites } = await db.query('SELECT id, property FROM sites WHERE active = 1 ORDER BY id');
+  let total = 0;
+  for (const site of sites) {
+    const startedAt = new Date().toISOString();
+    const day = await fetchDay(gsc, site.property, date);
+    await storeDay(db, site.id, date, day, new Date().toISOString());
+    await writeLog({ task: 'redo', siteId: site.id, date, rows: day.pages.length + day.queries.length,
+      status: 'ok', startedAt });
+    total += day.pages.length + day.queries.length;
+  }
+  log('Omkörning klar', { sites: sites.length, rows: total, rows_written: db.stats.rowsWritten });
 }
 
 async function main() {
   const task = process.argv[2];
-  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd setup eller check.');
+  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check eller redo.');
 
   const startedAt = new Date().toISOString();
   const cfg = env();
   const db = createD1(cfg.d1);
+  const writeLog = makeWriteLog(db);
   log('Startar', { task });
 
   try {
-    if (task === 'setup') await migrate(db);
+    if (task === 'sync' || task === 'setup') await migrate(db);
 
     const key = readServiceAccount(cfg.gscKey);
     const gsc = createGsc(await getAccessToken(key));
     const entries = await gsc.listSites();
 
-    if (task === 'setup') await discover(db, entries);
-    await check(db, entries, startedAt);
+    if (task === 'sync' || task === 'setup') await discover(db, entries);
+    await check(db, entries, startedAt, writeLog);
+
+    if (task === 'sync') {
+      await runSync(db, gsc, { budget: cfg.budget, maxMinutes: cfg.maxMinutes, writeLog });
+    }
+    if (task === 'redo') await redo(db, gsc, cfg.redoDate, writeLog);
     log('Klart', { task });
   } catch (err) {
     // Store the full detail in the private database if it is reachable.
     try {
-      await writeLog(db, {
+      await writeLog({
         task, status: 'error', startedAt,
-        error: `${err.safeMessage ?? err.name}: ${err.detail ?? err.message ?? ''}`.slice(0, 1000),
+        error: `${err.safeMessage ?? err.name}: ${err.detail ?? err.message ?? ''}`,
       });
     } catch { /* D1 itself may be the problem */ }
     throw err;

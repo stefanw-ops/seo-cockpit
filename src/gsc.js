@@ -8,6 +8,8 @@ const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/webmasters/v3';
 
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 function b64url(input) {
   return Buffer.from(input).toString('base64url');
 }
@@ -58,12 +60,25 @@ export async function getAccessToken(key, fetchImpl = fetch) {
 
 export function createGsc(token, fetchImpl = fetch) {
   async function call(path, init = {}) {
-    const res = await fetchImpl(`${API}${path}`, {
-      ...init,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...init.headers },
-    });
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      res = await fetchImpl(`${API}${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...init.headers },
+      });
+      // Quota (429) and server errors are usually brief: back off and retry.
+      if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+        await sleep(2000 * 2 ** attempt);
+        continue;
+      }
+      break;
+    }
     const text = await res.text();
-    if (!res.ok) throw new SafeError(`Search Console svarade med fel (HTTP ${res.status})`, text);
+    if (!res.ok) {
+      const err = new SafeError(`Search Console svarade med fel (HTTP ${res.status})`, text);
+      err.source = 'gsc';
+      throw err;
+    }
     return text ? JSON.parse(text) : {};
   }
 
