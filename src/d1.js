@@ -33,6 +33,7 @@ export function createD1({ accountId, databaseId, token }, fetchImpl = fetch) {
     if (!res.ok || !data?.success) {
       const err = new SafeError(`D1 svarade med fel (HTTP ${res.status})`, text);
       err.source = 'd1';
+      err.status = res.status;
       throw err;
     }
     const first = data.result?.[0] ?? {};

@@ -77,6 +77,7 @@ export function createGsc(token, fetchImpl = fetch) {
     if (!res.ok) {
       const err = new SafeError(`Search Console svarade med fel (HTTP ${res.status})`, text);
       err.source = 'gsc';
+      err.status = res.status;
       throw err;
     }
     return text ? JSON.parse(text) : {};

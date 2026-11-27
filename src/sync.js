@@ -80,8 +80,8 @@ export async function runSync(db, gsc, opts = {}) {
       totals.errors += 1;
       await writeLog({ task: 'day', siteId: item.site.id, date: item.date, status: 'error',
         error: `${err.safeMessage}: ${err.detail ?? ''}`, startedAt });
-      log('Hämtning misslyckades', { site: item.site.id });
-      if (totals.errors >= 5) { stopReason = 'too_many_errors'; break; }
+      log('Hämtning misslyckades', { site: item.site.id, http: err.status ?? 0 });
+      if (totals.errors >= 20) { stopReason = 'too_many_errors'; break; }
       continue;
     }
 
