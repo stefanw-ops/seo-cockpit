@@ -8,7 +8,7 @@
 //          Used to prove that a re-run creates no duplicates.
 
 import { log, SafeError } from './log.js';
-import { readServiceAccount, getAccessToken, createGsc } from './gsc.js';
+import { readServiceAccount, tokenProvider, createGsc } from './gsc.js';
 import { createD1 } from './d1.js';
 import { loadMigrations } from './migrate.js';
 import { runSync } from './sync.js';
@@ -126,7 +126,9 @@ async function main() {
     if (task === 'sync' || task === 'setup') await migrate(db);
 
     const key = readServiceAccount(cfg.gscKey);
-    const gsc = createGsc(await getAccessToken(key));
+    const auth = tokenProvider(key);
+    await auth();   // fail early if the login does not work
+    const gsc = createGsc(auth);
     const entries = await gsc.listSites();
 
     if (task === 'sync' || task === 'setup') await discover(db, entries);

@@ -6,6 +6,7 @@ import { fetchAll, fetchDay, storeDay, marketOf, latestFinalDate } from '../src/
 import { planWork, runSync, HISTORY_DAYS } from '../src/sync.js';
 import { addDays, isValidDate } from '../src/dates.js';
 import { redo } from '../src/cli.js';
+import { createGsc, tokenProvider } from '../src/gsc.js';
 
 let sqlite;
 try { sqlite = await import('node:sqlite'); } catch { sqlite = null; }
@@ -36,7 +37,7 @@ async function freshDb() {
 // Fake Search Console: final data up to LATEST; each day has `pages` page rows
 // and `queries` query rows. Values depend on the date so mix-ups show.
 const LATEST = '2026-11-24';
-function fakeGsc({ pages = 3, queries = 5, latest = LATEST, failOn = null } = {}) {
+function fakeGsc({ pages = 3, queries = 5, latest = LATEST, failOn = null, dataFrom = '2000-01-01' } = {}) {
   const calls = [];
   return {
     calls,
@@ -47,7 +48,7 @@ function fakeGsc({ pages = 3, queries = 5, latest = LATEST, failOn = null } = {}
       }
       if (body.dimensions[0] === 'date') {
         const rows = [];
-        for (let d = body.startDate; d <= body.endDate && d <= latest; d = addDays(d, 1)) rows.push({ keys: [d] });
+        for (let d = body.startDate; d <= body.endDate && d <= latest; d = addDays(d, 1)) if (d >= dataFrom) rows.push({ keys: [d], impressions: 1 });
         return { rows };
       }
       const n = body.dimensions[0] === 'page' ? pages : queries;
@@ -187,4 +188,54 @@ test('a failing day is logged and skipped, the rest continues', { skip }, async 
 test('redo refuses a malformed date', { skip }, async () => {
   const db = await freshDb();
   await assert.rejects(redo(db, fakeGsc(), "2026-11-24' OR 1=1", async () => {}), /REDO_DATE/);
+});
+
+test('only days with data are planned, so a new site costs no empty fetches', { skip }, async () => {
+  const db = await freshDb();
+  const sites = [{ id: 1, property: 'sc-domain:new.example' }];
+  const gsc = fakeGsc({ dataFrom: '2026-11-01' });
+  const work = await planWork(db, gsc, sites, '2026-11-27');
+  assert.equal(work.length, 24);   // 1-24 November
+  assert.equal(work[0].date, '2026-11-24');   // recent week first, newest first
+  assert.equal(work[7].date, '2026-11-01');    // then history, oldest first
+  assert.equal(gsc.calls.length, 1);
+});
+
+test('the one-time cleanup removes empty days from the first run only', { skip }, async () => {
+  const db = await freshDb();
+  await db.query("INSERT INTO site_days VALUES (1, '2025-08-01', 0, 0, '2026-11-27T23:00:00Z')");
+  await db.query("INSERT INTO site_days VALUES (1, '2025-08-02', 0, 0, '2026-11-29T04:00:00Z')");
+  await db.query("INSERT INTO site_days VALUES (1, '2026-11-20', 9, 9, '2026-11-27T23:00:00Z')");
+  for (const s of await loadMigrations()) await db.query(s);   // nightly re-run of migrations
+  const left = db.raw.prepare('SELECT date FROM site_days ORDER BY date').all().map((r) => r.date);
+  assert.deepEqual(left, ['2025-08-02', '2026-11-20']);
+});
+
+test('an expired Google token is renewed once and the call retried', async () => {
+  let n = 0;
+  const auth = async (force) => (force ? 'fresh' : (n++ === 0 ? 'old' : 'old'));
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push(init.headers.authorization);
+    const ok = init.headers.authorization === 'Bearer fresh';
+    return { ok, status: ok ? 200 : 401, text: async () => (ok ? '{"rows":[]}' : '{}') };
+  };
+  let token = 'old';
+  const provider = async (force) => { if (force) token = 'fresh'; return token; };
+  const gsc = createGsc(provider, fetchImpl);
+  const res = await gsc.query('p', {});
+  assert.deepEqual(res, { rows: [] });
+  assert.deepEqual(seen, ['Bearer old', 'Bearer fresh']);
+});
+
+test('token provider renews after 45 minutes', async () => {
+  let t = 0; let issued = 0;
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const key = { type: 'service_account', client_email: 'a@b.c', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+  const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ access_token: `t${++issued}` }) });
+  const get = tokenProvider(key, fetchImpl, () => t);
+  assert.equal(await get(), 't1');
+  t = 44 * 60_000; assert.equal(await get(), 't1');
+  t = 46 * 60_000; assert.equal(await get(), 't2');
 });

@@ -9,8 +9,8 @@
 // the next run carries on where this one stopped.
 
 import { log } from './log.js';
-import { today, addDays, dateRange } from './dates.js';
-import { latestFinalDate, fetchDay, storeDay, estimateWrites } from './collect.js';
+import { today, addDays } from './dates.js';
+import { fetchDay, storeDay, estimateWrites } from './collect.js';
 
 export const HISTORY_DAYS = 490;   // a little over 16 months; days Google no longer has come back empty
 const RECENT_DAYS = 7;
@@ -28,17 +28,33 @@ async function addUsage(db, day, n) {
   );
 }
 
+// One request per site lists every day that has final data in the window.
+// Only those days are fetched, so days before a site existed cost nothing.
+export async function daysWithData(gsc, property, todayStr) {
+  const res = await gsc.query(property, {
+    startDate: addDays(todayStr, -(HISTORY_DAYS + 10)),
+    endDate: todayStr,
+    dimensions: ['date'],
+    type: 'web',
+    dataState: 'final',
+    rowLimit: 1000,
+  });
+  return (res.rows ?? []).filter((r) => r.impressions > 0).map((r) => r.keys[0]).sort();
+}
+
 export async function planWork(db, gsc, sites, todayStr) {
   const recent = [];
   const history = [];
   for (const site of sites) {
-    const latest = await latestFinalDate(gsc, site.property, todayStr, addDays);
+    const dates = await daysWithData(gsc, site.property, todayStr);
+    const latest = dates.at(-1);
     if (!latest) continue;
     const { rows } = await db.query('SELECT date FROM site_days WHERE site_id = ?', [site.id]);
     const done = new Set(rows.map((r) => r.date));
     const recentFrom = addDays(latest, -(RECENT_DAYS - 1));
-    for (const date of dateRange(addDays(latest, -(HISTORY_DAYS - 1)), latest)) {
-      if (done.has(date)) continue;
+    const from = addDays(latest, -(HISTORY_DAYS - 1));
+    for (const date of dates) {
+      if (date < from || done.has(date)) continue;
       (date >= recentFrom ? recent : history).push({ site, date });
     }
   }

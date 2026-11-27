@@ -58,14 +58,38 @@ export async function getAccessToken(key, fetchImpl = fetch) {
   return token;
 }
 
-export function createGsc(token, fetchImpl = fetch) {
+// Google access tokens last one hour. A run can last longer, so the token is
+// renewed after 45 minutes, and once more if Google still answers 401.
+export function tokenProvider(key, fetchImpl = fetch, now = () => Date.now()) {
+  let token = null;
+  let fetchedAt = 0;
+  return async (force = false) => {
+    if (force || !token || now() - fetchedAt > 45 * 60_000) {
+      token = await getAccessToken(key, fetchImpl);
+      fetchedAt = now();
+    }
+    return token;
+  };
+}
+
+// `auth` is a token provider, or a plain token string (tests, short tasks).
+export function createGsc(auth, fetchImpl = fetch) {
+  const getToken = typeof auth === 'function' ? auth : async () => auth;
+
   async function call(path, init = {}) {
     let res;
+    let renewed = false;
     for (let attempt = 0; ; attempt++) {
+      const token = await getToken();
       res = await fetchImpl(`${API}${path}`, {
         ...init,
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...init.headers },
       });
+      if (res.status === 401 && !renewed && typeof auth === 'function') {
+        renewed = true;
+        await getToken(true);
+        continue;
+      }
       // Quota (429) and server errors are usually brief: back off and retry.
       if ((res.status === 429 || res.status >= 500) && attempt < 4) {
         await sleep(2000 * 2 ** attempt);
