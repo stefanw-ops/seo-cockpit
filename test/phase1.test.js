@@ -55,9 +55,7 @@ function fakeGsc({ pages = 3, queries = 5, latest = LATEST, failOn = null, dataF
       const day = Number(body.startDate.slice(-2));
       const all = Array.from({ length: n }, (_, i) => {
         const url = `https://x.example/${i % 2 ? 'se' : 'us'}/p${i}`;
-        const keys = body.dimensions[0] === 'page'
-          ? [url, 'swe', 'MOBILE']
-          : [`term ${i}`, url, 'swe', 'DESKTOP'];
+        const keys = body.dimensions[0] === 'page' ? [url] : [`term ${i}`, url];
         return { keys, clicks: day + i, impressions: 10 * (day + i), ctr: 0, position: 2.5 };
       });
       return { rows: all.slice(body.startRow ?? 0, (body.startRow ?? 0) + body.rowLimit) };
@@ -112,7 +110,7 @@ test('a stored day matches the source exactly, and storing it again adds no dupl
   const row = db.raw.prepare(
     "SELECT p.url, p.market, d.device, d.country FROM page_day d JOIN pages p ON p.id = d.page_id WHERE p.url LIKE '%/p1'",
   ).get();
-  assert.deepEqual({ ...row }, { url: 'https://x.example/se/p1', market: 'se', device: 'm', country: 'swe' });
+  assert.deepEqual({ ...row }, { url: 'https://x.example/se/p1', market: 'se', device: '', country: '' });
 });
 
 test('storing a day stays fast when a site already has many pages (D1 CPU limit)', { skip }, async () => {
@@ -205,7 +203,7 @@ test('the one-time cleanup removes empty days from the first run only', { skip }
   const db = await freshDb();
   await db.query("INSERT INTO site_days VALUES (1, '2025-08-01', 0, 0, '2026-11-27T23:00:00Z')");
   await db.query("INSERT INTO site_days VALUES (1, '2025-08-02', 0, 0, '2026-11-29T04:00:00Z')");
-  await db.query("INSERT INTO site_days VALUES (1, '2026-11-20', 9, 9, '2026-11-27T23:00:00Z')");
+  await db.query("INSERT INTO site_days VALUES (1, '2026-11-20', 9, 9, '2026-11-28T09:00:00Z')");
   for (const s of await loadMigrations()) await db.query(s);   // nightly re-run of migrations
   const left = db.raw.prepare('SELECT date FROM site_days ORDER BY date').all().map((r) => r.date);
   assert.deepEqual(left, ['2025-08-02', '2026-11-20']);
@@ -258,4 +256,18 @@ test('probe stores per-variant totals and refuses bad input', { skip }, async ()
   assert.equal(got.page_country_device_sum, 38);
   await assert.rejects(probe(db, gsc, 0, '2026-11-20', 'r'), /Sajt/);
   await assert.rejects(probe(db, gsc, 1, 'x', 'r'), /Datum/);
+});
+
+test('collection asks Google for page, and query + page, without country or device', async () => {
+  const gsc = fakeGsc();
+  await fetchDay(gsc, 'p', '2026-11-20');
+  assert.deepEqual(gsc.calls.map((c) => c.dimensions), [['page'], ['query', 'page']]);
+});
+
+test('the one-time reset unmarks days collected before the dimension change', { skip }, async () => {
+  const db = await freshDb();
+  await db.query("INSERT INTO site_days VALUES (1, '2026-11-20', 9, 9, '2026-11-27T23:59:00Z')");
+  await db.query("INSERT INTO site_days VALUES (1, '2026-11-21', 9, 9, '2026-11-28T09:00:00Z')");
+  for (const s of await loadMigrations()) await db.query(s);
+  assert.deepEqual(db.raw.prepare('SELECT date FROM site_days').all().map((r) => r.date), ['2026-11-21']);
 });

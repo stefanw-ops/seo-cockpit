@@ -18,13 +18,17 @@ historiken fylls på äldst först tills 16 månader bakåt finns.
 | `setup` | Uppdaterar schemat, lägger in nya domän-properties i `sites`, kör sedan `check` |
 | `check` | Loggar in mot Search Console och D1, kontrollerar att behörigheten bara är *Begränsad*, skriver en rad i `sync_log` |
 | `redo` | Hämtar ett datum igen för alla sajter. Används för att visa att en omkörning inte ger dubbletter |
+| `probe` | Diagnos: hämtar en sajt och dag med olika dimensioner och sparar totalerna i tabellen `probe` |
 
 Kör via **Actions → sync → Run workflow**. Schemat kör `sync` varje natt 04:17 UTC.
 
 ## Insamlingen
 
-- Två nivåer per sajt och dag: per sida (`page_day`, sanna totaler) och per
-  sökfråga och sida (`query_page_day`, detaljer). Båda med land och enhet.
+- Två nivåer per sajt och dag: per sida (`page_day`, sanna totaler, samma som
+  Search Console visar) och per sökfråga och sida (`query_page_day`, detaljer).
+- Land och enhet hämtas inte: med dem som extra dimensioner tappade Google ungefär
+  halva datan för små sajter (mätt med `probe` den 28 november 2026).
+  Kolumnerna finns kvar och är tomma, vilket betyder "alla".
 - Bara slutgiltig data. En dag lagras genom att först radera det som finns för
   sajten och dagen, så en omkörning ger aldrig dubbletter. Dagen markeras klar
   i `site_days` först när allt är skrivet.

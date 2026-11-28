@@ -1,14 +1,13 @@
 // Fetch one site and one day from Search Console and store it in D1.
 //
 // Two levels, as the plan requires:
-//   page_day        dimensions page, country, device  -> true totals
-//   query_page_day  dimensions query, page, country, device -> detail
+//   page_day        dimension page            -> true totals, as Search Console shows them
+//   query_page_day  dimensions query, page    -> detail (anonymised queries are missing)
 // Storing a day first deletes whatever is there for that site and day, so a
 // day can always be fetched again without duplicates.
 
 const PAGE_SIZE = 25000;   // Search Console's maximum rows per request
 const CHUNK = 1000;        // rows per D1 statement (sent as one JSON parameter)
-const DEVICE = { DESKTOP: 'd', MOBILE: 'm', TABLET: 't' };
 
 export async function fetchAll(gsc, property, body) {
   const rows = [];
@@ -42,16 +41,19 @@ export function marketOf(url) {
   }
 }
 
-const dev = (d) => DEVICE[d] ?? 'o';
 const posSum = (r) => Math.round(r.position * r.impressions * 100) / 100;
 
+// Only page (and query + page) are requested. Measured on 28 November 2026:
+// adding country or device made Google drop about half the impressions and
+// three quarters of the clicks for a small site (probe task, site 8). The
+// country and device columns are kept and stored as '' meaning "all".
 export async function fetchDay(gsc, property, date) {
   const base = { startDate: date, endDate: date, type: 'web', dataState: 'final' };
-  const pageRows = await fetchAll(gsc, property, { ...base, dimensions: ['page', 'country', 'device'] });
-  const queryRows = await fetchAll(gsc, property, { ...base, dimensions: ['query', 'page', 'country', 'device'] });
+  const pageRows = await fetchAll(gsc, property, { ...base, dimensions: ['page'] });
+  const queryRows = await fetchAll(gsc, property, { ...base, dimensions: ['query', 'page'] });
   return {
-    pages: pageRows.map((r) => [r.keys[0], r.keys[1], dev(r.keys[2]), r.clicks, r.impressions, posSum(r)]),
-    queries: queryRows.map((r) => [r.keys[1], r.keys[0], r.keys[2], dev(r.keys[3]), r.clicks, r.impressions, posSum(r)]),
+    pages: pageRows.map((r) => [r.keys[0], '', '', r.clicks, r.impressions, posSum(r)]),
+    queries: queryRows.map((r) => [r.keys[1], r.keys[0], '', '', r.clicks, r.impressions, posSum(r)]),
   };
 }
 
