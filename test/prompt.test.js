@@ -40,3 +40,11 @@ test('broad query prompt points at the overview page', () => {
     assert.ok(p.includes(s), `missing: ${s}`);
   }
 });
+
+test('rule B prompt explains that the current page is too narrow', () => {
+  const p = buildPrompt({ ...base, type: 'broad', query: 'driving range', evidence: {
+    reason: 'narrow_page', current_page: 'https://r.example/driving-ranges/los-angeles-ca/', hub_url: 'https://r.example/driving-ranges/', hub_exists: false,
+    position: 9.8, impressions: 291, clicks: 1, ctr: 0.003, pages: 1, main_share: 1, target_position: 3, period: { from: '2026-10-29', to: '2026-11-25' } } });
+  assert.ok(p.includes('smal undersida (https://r.example/driving-ranges/los-angeles-ca/)'));
+  assert.ok(p.includes('kanske behöver den skapas'));
+});

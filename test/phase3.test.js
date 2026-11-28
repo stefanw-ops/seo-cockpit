@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, broaderParent, segmentCovered, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -163,4 +163,40 @@ test('on the database: a broad query is aimed at the existing parent page', { sk
   assert.equal(findings[0].page_id, 100);
   assert.equal(findings[0].evidence.hub_url, 'https://r.example/driving-ranges/');
   assert.equal(findings[0].evidence.pages, 4);
+});
+
+test('rule B: a query that skips what makes the page specific goes to the parent', () => {
+  const la = 'https://r.example/driving-ranges/los-angeles-ca/';
+  assert.equal(broaderParent(la, 'driving range'), 'https://r.example/driving-ranges/');
+  assert.equal(broaderParent(la, 'driving range los angeles'), null);
+  assert.equal(broaderParent('https://r.example/san-francisco/good-hot/', 'good hot'), null);
+  assert.equal(broaderParent('https://r.example/san-francisco/good-hot/', 'sauna san francisco'), 'https://r.example/san-francisco/');
+  assert.equal(broaderParent('https://r.example/blogg/basta-bastun/', 'kaffe'), null);   // nothing matches: leave it
+  assert.ok(!segmentCovered('los-angeles-ca', 'driving range'));
+  assert.ok(segmentCovered('driving-ranges', 'driving range'));
+  assert.ok(segmentCovered('golfbanor', 'golfbana'));
+});
+
+test('on the database: "driving range" on one of many city pages is aimed at /driving-ranges/', { skip }, async () => {
+  const db = memoryD1();
+  for (const s of await loadMigrations()) db.raw.exec(s);
+  db.raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:r.example')");
+  const cities = ['los-angeles-ca', 'phoenix-az', 'austin-tx', 'denver-co'];
+  cities.forEach((c, i) => db.raw.prepare('INSERT INTO pages (id, site_id, url) VALUES (?, 1, ?)').run(i + 1, `https://r.example/driving-ranges/${c}/`));
+  db.raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'driving range'), (2, 1, 'driving range los angeles')");
+  const ins = db.raw.prepare("INSERT INTO query_page_day VALUES (1, ?, 1, ?, '', '', 0, 10, ?)");
+  for (let d = 0; d < 28; d++) {
+    const date = new Date(Date.parse('2026-11-25T00:00:00Z') - d * 86_400_000).toISOString().slice(0, 10);
+    ins.run(date, 1, 10 * 9.8);   // only the LA page, position 9,8
+    ins.run(date, 2, 10 * 8);
+    db.raw.prepare('INSERT INTO site_daily VALUES (1, ?, 0, 1, 1, 1)').run(date);
+  }
+  const { findings } = await runAnalysis(db, { week: '2026-W48' });
+  const byQuery = Object.fromEntries(findings.map((f) => [f.query_id, f]));
+  assert.equal(byQuery[1].type, 'broad');
+  assert.equal(byQuery[1].evidence.reason, 'narrow_page');
+  assert.equal(byQuery[1].evidence.hub_url, 'https://r.example/driving-ranges/');
+  assert.equal(byQuery[1].evidence.hub_exists, false);
+  assert.equal(byQuery[2].type, 'near_top3');            // mentions the city: stays on the city page
+  assert.equal(byQuery[2].page_id, 1);
 });

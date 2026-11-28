@@ -198,6 +198,17 @@ const shortDate = (d) => fmtDate(d);
 function describe(f) {
   const e = f.evidence;
   const q = `”${f.query}”`;
+  if (f.type === 'broad' && e.reason === 'narrow_page') {
+    const hub = pathOf(e.hub_url ?? '');
+    const current = pathOf(e.current_page ?? '');
+    return {
+      title: `${q} är bredare än ${current}: rikta den mot ${hub}`,
+      text: e.hub_exists
+        ? `Förslag: gör ${hub} till sidan för sökfrågan. Bygg ut den så att den svarar på den breda frågan, och länka dit från ${current} och syskonsidorna.`
+        : `Förslag: skapa en översiktssida på ${hub} som svarar på den breda frågan och länkar vidare till undersidorna.`,
+      evidence: `Sökfrågan nämner inte det som gör ${current} specifik. I dag visas den sidan på plats ${fmtPos(e.position)} med ${nf.format(e.impressions)} visningar och ${nf.format(e.clicks)} klick. På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva.`,
+    };
+  }
   if (f.type === 'broad') {
     const hub = pathOf(e.hub_url ?? '');
     const examples = (e.examples ?? []).map(pathOf).join(', ');

@@ -28,6 +28,9 @@ export const SETTINGS = {
   // A query shown for many pages with no clear main page is broader than any
   // one page (e.g. "golf range" across 19 city pages): not a page action.
   broad: { minPages: 4, maxMainShare: 0.5 },
+  // A page that is one of many siblings (city pages) is too narrow for a query
+  // that does not mention what makes the page specific (the city).
+  narrowPage: { minSiblings: 3 },
 };
 
 // Rough industry click rates for desktop and mobile combined (approximate).
@@ -103,8 +106,21 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
         out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.hub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
           position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
           target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
-          main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
+          reason: 'spread', main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
           hub_shown_for_query: Boolean(q.hub.shown), examples: q.examples, market: q.market,
+        } });
+      }
+      continue;
+    }
+    if (q.narrowHub && q.position >= s.nearTop3.minPos && q.position <= s.nearTop3.maxPos) {
+      const target = expectedCtr(curves, s.nearTop3.targetPos, q.market);
+      const value = (q.impressions * target - q.clicks) * MONTH;
+      if (value >= s.minValue) {
+        out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.narrowHub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
+          reason: 'narrow_page', position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
+          target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
+          main_share: r4(q.mainShare ?? 1), hub_url: q.narrowHub.url, hub_exists: Boolean(q.narrowHub.pageId),
+          hub_shown_for_query: Boolean(q.narrowHub.shown), examples: q.examples, current_page: q.mainUrl, market: q.market,
         } });
       }
       continue;
@@ -140,6 +156,40 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
 }
 
 export const isBroad = (q, s = SETTINGS) => q.pages >= s.broad.minPages && q.mainShare < s.broad.maxMainShare;
+
+// --- words in a query against parts of a page address ----------------------
+const words = (text) => (text.toLowerCase().match(/[a-z0-9åäöéü]+/g) ?? []);
+const stem = (w) => w.replace(/(arna|orna|erna|ar|or|er|es|s)$/, '');
+function wordsMatch(a, b) {
+  if (a === b) return true;
+  const sa = stem(a); const sb = stem(b);
+  return Math.min(sa.length, sb.length) >= 3 && (sa === sb || sa.startsWith(sb) || sb.startsWith(sa));
+}
+// A path segment is covered when at least half of its meaningful words occur
+// in the query. Two-letter words (state codes like "ca") do not count.
+export function segmentCovered(segment, query) {
+  const seg = words(segment).filter((w) => w.length >= 3);
+  if (!seg.length) return false;
+  const q = words(query);
+  const hits = seg.filter((w) => q.some((x) => wordsMatch(w, x))).length;
+  return hits / seg.length >= 0.5;
+}
+
+// If the query does not mention what is specific about the page (its last
+// path segment) but does match a parent segment, return that parent address.
+export function broaderParent(url, query) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (parts.length < 2 || segmentCovered(parts.at(-1), query)) return null;
+  for (let i = parts.length - 2; i >= 0; i--) {
+    if (segmentCovered(parts[i], query)) {
+      const trailing = u.pathname.endsWith('/') ? '/' : '';
+      return `${u.origin}/${parts.slice(0, i + 1).join('/')}${trailing}`;
+    }
+  }
+  return null;
+}
 
 // Closest common parent of a set of page addresses on the same host:
 // /driving-ranges/los-angeles-ca/ + /driving-ranges/phoenix-az/ -> /driving-ranges/
@@ -206,6 +256,26 @@ export async function loadQueries(db, s = SETTINGS) {
   // Page ids by address, to know whether a common parent page already exists.
   const { rows: pageRows } = await db.query(`SELECT id, site_id, url FROM pages WHERE site_id IN (${inList})`, sites.map((x) => x.id));
   const pageId = new Map(pageRows.map((p) => [`${p.site_id} ${p.url}`, p.id]));
+  // Number of pages directly under each folder, to recognise city-page patterns.
+  const siblings = new Map();
+  for (const p of pageRows) {
+    try {
+      const u = new URL(p.url);
+      const parent = `${p.site_id} ${u.origin}${u.pathname.replace(/[^/]+\/?$/, '')}`;
+      siblings.set(parent, (siblings.get(parent) ?? 0) + 1);
+    } catch { /* ignore odd addresses */ }
+  }
+  const narrowHubFor = (q, url, text) => {
+    try {
+      const u = new URL(url);
+      const parent = `${q.site_id} ${u.origin}${u.pathname.replace(/[^/]+\/?$/, '')}`;
+      if ((siblings.get(parent) ?? 0) < s.narrowPage.minSiblings + 1) return null;
+    } catch { return null; }
+    const hubUrl = broaderParent(url, text);
+    if (!hubUrl) return null;
+    const id = pageId.get(`${q.site_id} ${hubUrl}`) ?? null;
+    return { url: hubUrl, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
+  };
   const hubFor = (q) => {
     const url = commonParent(q.rows.map((r) => r.url));
     if (!url) return null;
@@ -218,6 +288,8 @@ export async function loadQueries(db, s = SETTINGS) {
     clicks: q.clicks, impressions: q.impressions, position: q.pos_sum / q.impressions, pages: q.pages,
     mainShare: q.top.impressions / q.impressions,
     hub: q.pages >= s.broad.minPages ? hubFor(q) : null,
+    narrowHub: narrowHubFor(q, q.top.url, text.get(q.query_id) ?? ''),
+    mainUrl: q.top.url,
     examples: [...q.rows].sort((a, b) => b.impressions - a.impressions).slice(0, 3).map((r) => r.url),
     brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),
   }));

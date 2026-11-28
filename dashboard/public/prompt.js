@@ -35,7 +35,10 @@ export function buildPrompt(ctx) {
   const e = ctx.evidence ?? {};
   if (ctx.type === 'broad') {
     const ex = (e.examples ?? []).map((u) => `- ${u}`).join('\n') || '- (inga exempel)';
-    return `Du är en erfaren SEO-specialist. En bred sökfråga sprids över många av min sajts undersidor utan att någon av dem tar den. Hjälp mig samla den på rätt översiktssida.
+    const intro = e.reason === 'narrow_page'
+      ? `Du är en erfaren SEO-specialist. En bred sökfråga visas i dag för en smal undersida (${e.current_page}) som handlar om något mer specifikt än sökfrågan. Hjälp mig rikta sökfrågan mot rätt översiktssida i stället.`
+      : 'Du är en erfaren SEO-specialist. En bred sökfråga sprids över många av min sajts undersidor utan att någon av dem tar den. Hjälp mig samla den på rätt översiktssida.';
+    return `${intro}
 
 Sajt: ${ctx.site}
 Sökfråga: "${ctx.query}"
