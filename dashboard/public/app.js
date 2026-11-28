@@ -213,7 +213,7 @@ function describe(f) {
     const hub = pathOf(e.hub_url ?? '');
     const examples = (e.examples ?? []).map(pathOf).join(', ');
     return {
-      title: `${q} visas för ${nf.format(e.pages)} sidor under ${hub}, snittplats ${fmtPos(e.position)}`,
+      title: `${q} visas för ${nf.format(e.pages)} sidor, flest under ${hub}, snittplats ${fmtPos(e.position)}`,
       text: e.hub_exists
         ? `Förslag: gör ${hub} till sidan för sökfrågan. Bygg ut den så att den svarar på den breda frågan, och länka dit från undersidorna med en länktext som matchar sökfrågan.`
         : `Förslag: skapa en översiktssida på ${hub} som svarar på den breda frågan och länkar vidare till undersidorna, och länka dit från dem.`,
