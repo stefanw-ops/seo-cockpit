@@ -35,7 +35,9 @@ export function buildPrompt(ctx) {
   const e = ctx.evidence ?? {};
   if (ctx.type === 'broad') {
     const ex = (e.examples ?? []).map((u) => `- ${u}`).join('\n') || '- (inga exempel)';
-    const intro = e.reason === 'narrow_page'
+    const intro = e.reason === 'entity'
+      ? `Du är en erfaren SEO-specialist. En sökfråga om ${e.entity} sprids över många av min sajts sidor om enskilda ${e.entity}-platser utan att någon av dem tar den. Hjälp mig ta sökfrågan med en samlingssida för ${e.entity}.`
+      : e.reason === 'narrow_page'
       ? `Du är en erfaren SEO-specialist. En bred sökfråga visas i dag för en smal undersida (${e.current_page}) som handlar om något mer specifikt än sökfrågan. Hjälp mig rikta sökfrågan mot rätt översiktssida i stället.`
       : 'Du är en erfaren SEO-specialist. En bred sökfråga sprids över många av min sajts undersidor utan att någon av dem tar den. Hjälp mig samla den på rätt översiktssida.';
     return `${intro}
@@ -56,7 +58,7 @@ ${ex}
 Gör så här:
 1. Läs översiktssidan${e.hub_exists ? '' : ' om den finns'} och ett par av undersidorna.
 2. Sök på "${ctx.query}" och läs sidorna på plats 1–3. Vilken typ av sida vinner: översikt, lista, guide?
-3. Föreslå hur översiktssidan ska se ut för att ta sökfrågan: rubriker, innehåll, title och H1.
+3. Föreslå hur översiktssidan ska se ut för att ta sökfrågan: rubriker, innehåll, title och H1.${e.reason === 'entity' ? ` Den ska svara på sökfrågan för alla ${e.entity}-platser, till exempel i en tabell, och bedöm om sökfrågan i själva verket är navigerande (folk letar efter ${e.entity}s egen sajt) och hur stor chansen då är.` : ''}
 4. Föreslå hur undersidorna ska länka till översiktssidan (placering och länktext), och om något på undersidorna bör ändras så att de inte konkurrerar om den breda sökfrågan.
 
 ${RULES}`;

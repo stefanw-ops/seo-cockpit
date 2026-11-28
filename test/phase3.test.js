@@ -207,11 +207,19 @@ test('overview page for a spread query: the matching folder, never the home page
     { url: 'https://r.example/mini-golf/los-angeles-ca/', impressions: 40 },
     { url: 'https://r.example/places/aroma-golf-range-los-angeles-ca/', impressions: 30 },
   ];
-  assert.equal(chooseHub(rows, 'driving range'), 'https://r.example/driving-ranges/');
+  assert.deepEqual(chooseHub(rows, 'driving range'), { url: 'https://r.example/driving-ranges/' });
   // No folder named like the query: the folder with most of the impressions.
-  assert.equal(chooseHub(rows, 'golf practice'), 'https://r.example/driving-ranges/');   // 200 of 270 = 74 %
+  assert.deepEqual(chooseHub(rows, 'golf practice'), { url: 'https://r.example/driving-ranges/' });   // 200 of 270 = 74 %
   const mixed = [...rows, { url: 'https://r.example/mini-golf/phoenix-az/', impressions: 60 }];
   assert.equal(chooseHub(mixed, 'golf practice'), null);                                  // 200 of 330 = 61 %
   // Spread evenly over unrelated folders: no overview page to point at.
   assert.equal(chooseHub([{ url: 'https://r.example/a/x/', impressions: 10 }, { url: 'https://r.example/b/y/', impressions: 10 }], 'q'), null);
+});
+
+test('spread over many places of one brand: a collection page for the brand', () => {
+  const rows = ['dallas-tx', 'atlanta-midtown-ga', 'glendale-az', 'denver-co'].map((c) => ({ url: `https://r.example/places/topgolf-${c}/`, impressions: 40 }));
+  rows.push({ url: 'https://r.example/places/aroma-golf-range-los-angeles-ca/', impressions: 10 });
+  assert.deepEqual(chooseHub(rows, 'what time does topgolf close'), { url: 'https://r.example/places/topgolf/', entity: 'topgolf' });
+  // The brand word is not in the query: the folder itself.
+  assert.deepEqual(chooseHub(rows, 'golf near me open late'), { url: 'https://r.example/places/' });
 });

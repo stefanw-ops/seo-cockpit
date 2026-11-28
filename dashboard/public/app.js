@@ -209,6 +209,17 @@ function describe(f) {
       evidence: `Sökfrågan nämner inte det som gör ${current} specifik. I dag visas den sidan på plats ${fmtPos(e.position)} med ${nf.format(e.impressions)} visningar och ${nf.format(e.clicks)} klick. På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva.`,
     };
   }
+  if (f.type === 'broad' && e.reason === 'entity') {
+    const hub = pathOf(e.hub_url ?? '');
+    const examples = (e.examples ?? []).map(pathOf).join(', ');
+    return {
+      title: `${q} visas för ${nf.format(e.pages)} sidor om ${e.entity}, snittplats ${fmtPos(e.position)}`,
+      text: e.hub_exists
+        ? `Förslag: gör ${hub} till samlingssidan för ${e.entity} och låt den svara på sökfrågan för alla platser, och länka dit från de enskilda sidorna.`
+        : `Förslag: skapa en samlingssida för ${e.entity} på ${hub} som svarar på sökfrågan för alla platser (till exempel i en tabell), och länka dit från de enskilda sidorna.`,
+      evidence: `${nf.format(e.impressions)} visningar, ${nf.format(e.clicks)} klick. Ingen enskild sida har hälften av visningarna (största: ${fmtCtr(e.main_share)}). Till exempel ${examples}. På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva.`,
+    };
+  }
   if (f.type === 'broad') {
     const hub = pathOf(e.hub_url ?? '');
     const examples = (e.examples ?? []).map(pathOf).join(', ');

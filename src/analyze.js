@@ -106,7 +106,8 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
         out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.hub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
           position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
           target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
-          reason: 'spread', main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
+          reason: q.hub.entity ? 'entity' : 'spread', entity: q.hub.entity ?? null,
+          main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
           hub_shown_for_query: Boolean(q.hub.shown), examples: q.examples, market: q.market,
         } });
       }
@@ -197,6 +198,10 @@ export function broaderParent(url, query) {
 //      /driving-ranges/); a loose name match on a small folder is not enough,
 //   2. otherwise the deepest folder holding at least 70 % of them,
 //   3. never the home page: that is not something to act on.
+// Within the chosen folder, if most pages start with the same word and the
+// query names it ("topgolf-dallas-tx", "topgolf-atlanta-..." for "what time
+// does topgolf close"), the target is a collection page for that word
+// (/places/topgolf/) rather than the whole folder.
 export function chooseHub(rows, query) {
   const byFolder = new Map();
   let total = 0;
@@ -206,11 +211,11 @@ export function chooseHub(rows, query) {
     total += r.impressions;
     const parts = u.pathname.split('/').filter(Boolean);
     const trailing = u.pathname.endsWith('/') ? '/' : '';
-    // Every folder above the page (not the page itself).
     for (let i = 1; i < parts.length; i++) {
       const key = `${u.origin}/${parts.slice(0, i).join('/')}${trailing}`;
-      const f = byFolder.get(key) ?? { url: key, depth: i, segment: parts[i - 1], impressions: 0 };
+      const f = byFolder.get(key) ?? { url: key, depth: i, segment: parts[i - 1], impressions: 0, leaves: [] };
       f.impressions += r.impressions;
+      f.leaves.push({ slug: parts[i], impressions: r.impressions });
       byFolder.set(key, f);
     }
   }
@@ -219,9 +224,22 @@ export function chooseHub(rows, query) {
   const named = folders
     .filter((f) => f.impressions / total >= 0.4 && segmentCovered(f.segment, query))
     .sort((a, b) => b.impressions - a.impressions || b.depth - a.depth)[0];
-  if (named) return named.url;
+  if (named) return { url: named.url };
   const dominant = folders.find((f) => f.impressions / total >= 0.7);
-  return dominant ? dominant.url : null;
+  if (!dominant) return null;
+
+  // A shared first word among the pages in the folder, named in the query.
+  const firstWord = new Map();
+  for (const l of dominant.leaves) {
+    const w = words(l.slug)[0];
+    if (w && w.length >= 3) firstWord.set(w, (firstWord.get(w) ?? 0) + l.impressions);
+  }
+  const [entity, share] = [...firstWord.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+  if (entity && share / dominant.impressions >= 0.6 && words(query).some((w) => wordsMatch(w, entity))) {
+    const sep = dominant.url.endsWith('/') ? '' : '/';
+    return { url: `${dominant.url}${sep}${entity}/`, entity };
+  }
+  return { url: dominant.url };
 }
 
 // Closest common parent of a set of page addresses on the same host:
@@ -310,10 +328,10 @@ export async function loadQueries(db, s = SETTINGS) {
     return { url: hubUrl, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
   };
   const hubFor = (q) => {
-    const url = chooseHub(q.rows, text.get(q.query_id) ?? '');
-    if (!url) return null;
-    const id = pageId.get(`${q.site_id} ${url}`) ?? null;
-    return { url, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
+    const hub = chooseHub(q.rows, text.get(q.query_id) ?? '');
+    if (!hub) return null;
+    const id = pageId.get(`${q.site_id} ${hub.url}`) ?? null;
+    return { url: hub.url, entity: hub.entity ?? null, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
   };
 
   const queries = [...byQuery.values()].filter((q) => q.impressions > 0).map((q) => ({
