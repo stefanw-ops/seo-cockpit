@@ -222,5 +222,64 @@ test('build config: ids come from build variables, never from the repo', () => {
   const empty = buildConfig({ D1_DATABASE_ID: 'nope', ACCESS_TEAM_DOMAIN: 'evil.example.com' });
   assert.equal(empty.config.d1_databases, undefined);
   assert.deepEqual(empty.config.vars, {});
-  assert.equal(empty.notes.length, 2);
+  assert.equal(empty.notes.length, 1);
+  assert.equal(full.config.ratelimits[0].name, 'LOGIN_LIMITER');
+});
+
+// --- password login ------------------------------------------------------------
+const PW = 'korrekt-hast-batteri-haftstift-42';
+const loginReq = (password, { origin = 'https://x', ip = '1.2.3.4' } = {}) => new Request('https://x/api/login', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}), 'cf-connecting-ip': ip },
+  body: JSON.stringify({ password }),
+});
+const withCookie = (cookie, path = '/api/overview') => new Request(`https://x${path}`, { headers: { cookie: cookie.split(';')[0] } });
+
+test('login: right password gives a cookie that opens the API', { skip }, async () => {
+  const db = await seeded();
+  const env2 = { LOGIN_PASSWORD: PW, DB: db };
+  const res = await handleApi(loginReq(PW), env2);
+  assert.equal(res.status, 204);
+  const cookie = res.headers.get('set-cookie');
+  assert.match(cookie, /^cockpit_session=v1\.\d+\.[\w-]+; HttpOnly; Secure; SameSite=Strict; Path=\/; Max-Age=2592000$/);
+  const ok = await handleApi(withCookie(cookie), env2);
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).through, '2026-11-24');
+});
+
+test('login: refused without the right origin, password or configuration', async () => {
+  const env2 = { LOGIN_PASSWORD: PW };
+  assert.equal((await handleApi(loginReq(PW, { origin: 'https://evil.example' }), env2)).status, 403);
+  assert.equal((await handleApi(loginReq(PW, { origin: null }), env2)).status, 403);
+  assert.equal((await handleApi(loginReq('fel'), env2)).status, 401);
+  assert.equal((await handleApi(loginReq(PW), {})).status, 503, 'no password set');
+  assert.equal((await handleApi(loginReq('kort'), { LOGIN_PASSWORD: 'kort' })).status, 503, 'too short to be allowed');
+  assert.equal((await handleApi(new Request('https://x/api/login'), env2)).status, 405);
+});
+
+test('session: tampered, expired or old-password cookies are refused', async () => {
+  const env2 = { LOGIN_PASSWORD: PW, DB: {} };
+  const cookie = (await handleApi(loginReq(PW), env2)).headers.get('set-cookie').split(';')[0];
+  const [name, value] = cookie.split('=');
+  const [v, exp, sig] = value.split('.');
+  const later = `${name}=${v}.${Number(exp) + 999999}.${sig}`;
+  assert.equal((await handleApi(withCookie(later), env2)).status, 401, 'extended expiry');
+  assert.equal((await handleApi(withCookie(`${name}=${v}.${exp}.${sig.slice(0, -2)}xx`), env2)).status, 401, 'bad signature');
+  const expired = (await import('../dashboard/lib/session.js')).sessionCookie(env2, Date.now() - 31 * 86400_000);
+  assert.equal((await handleApi(withCookie(await expired), env2)).status, 401, 'expired');
+  assert.equal((await handleApi(withCookie(cookie), { LOGIN_PASSWORD: `${PW}-nytt`, DB: {} })).status, 401, 'password changed');
+});
+
+test('login: the rate limiter blocks repeated attempts', async () => {
+  let calls = 0;
+  const env2 = { LOGIN_PASSWORD: PW, LOGIN_LIMITER: { limit: async ({ key }) => { calls += 1; assert.equal(key, 'login:9.9.9.9'); return { success: calls <= 5 }; } } };
+  for (let i = 0; i < 5; i++) assert.equal((await handleApi(loginReq('fel', { ip: '9.9.9.9' }), env2)).status, 401);
+  assert.equal((await handleApi(loginReq(PW, { ip: '9.9.9.9' }), env2)).status, 429);
+});
+
+test('logout clears the cookie and needs the same origin', async () => {
+  const ok = await handleApi(new Request('https://x/api/logout', { method: 'POST', headers: { origin: 'https://x' } }), {});
+  assert.equal(ok.status, 204);
+  assert.match(ok.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await handleApi(new Request('https://x/api/logout', { method: 'POST' }), {})).status, 405);
 });

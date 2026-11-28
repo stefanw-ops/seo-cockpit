@@ -5,8 +5,11 @@
 //
 // Build variables (Settings -> Build -> Variables and secrets):
 //   D1_DATABASE_ID      the D1 database id
-//   ACCESS_TEAM_DOMAIN  <team>.cloudflareaccess.com
-//   ACCESS_AUD          Application Audience (AUD) tag of the Access app
+//   ACCESS_TEAM_DOMAIN  optional: <team>.cloudflareaccess.com, if Cloudflare Access is used
+//   ACCESS_AUD          optional: Application Audience (AUD) tag of the Access app
+//
+// The login password is not a build variable: it is a Worker secret,
+// LOGIN_PASSWORD, set under Settings -> Variables and secrets.
 
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +28,8 @@ export function buildConfig(e) {
     preview_urls: false,
     assets: { directory: './public', binding: 'ASSETS', run_worker_first: ['/api/*'] },
     observability: { enabled: false },
+    // At most 5 login attempts per minute per address.
+    ratelimits: [{ name: 'LOGIN_LIMITER', namespace_id: '1001', simple: { limit: 5, period: 60 } }],
     vars: {},
   };
   const notes = [];
@@ -36,7 +41,7 @@ export function buildConfig(e) {
   if (TEAM.test(e.ACCESS_TEAM_DOMAIN ?? '') && e.ACCESS_AUD) {
     config.vars.ACCESS_TEAM_DOMAIN = e.ACCESS_TEAM_DOMAIN;
     config.vars.ACCESS_AUD = e.ACCESS_AUD;
-  } else notes.push('ACCESS_TEAM_DOMAIN eller ACCESS_AUD saknas: API:et svarar "Inte inloggad" tills de finns.');
+  }
 
   return { config, notes };
 }
@@ -46,6 +51,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const out = fileURLToPath(new URL('../wrangler.json', import.meta.url));
   writeFileSync(out, `${JSON.stringify(config, null, 2)}\n`);
   // Only fixed texts are printed; the build log never shows ids or tags.
-  console.log(`wrangler.json skriven. Databas kopplad: ${config.d1_databases ? 'ja' : 'nej'}. Access-kontroll: ${config.vars.ACCESS_AUD ? 'ja' : 'nej'}.`);
+  console.log(`wrangler.json skriven. Databas kopplad: ${config.d1_databases ? 'ja' : 'nej'}. Cloudflare Access: ${config.vars.ACCESS_AUD ? 'ja' : 'nej (inloggning med lösenord)'}.`);
   for (const n of notes) console.log(`Obs: ${n}`);
 }

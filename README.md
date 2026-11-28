@@ -44,9 +44,10 @@ och ett läs-API i `src/worker.js` som når D1 via bindningen `DB`, utan nyckel.
 Konfigurationen (`wrangler.json`) skapas vid bygget av `scripts/write-config.mjs`
 från byggvariabler hos Cloudflare, så databasens id aldrig hamnar i repot.
 
-- Hela sajten ligger bakom Cloudflare Access, och API:et kontrollerar dessutom
-  själv Access-token (signatur, mottagare, utfärdare, giltighetstid). Saknas
-  något svarar det 401 och rör inte databasen.
+- Inloggning med lösenord (Worker-hemligheten `LOGIN_PASSWORD`, minst 16 tecken)
+  och en signerad sessionskaka. Max 5 försök per minut och adress.
+  Cloudflare Access godtas också om byggvariablerna för det finns.
+- Utan giltig inloggning svarar API:et 401 och rör inte databasen.
 - API:et tar bara emot GET och kör bara SELECT. Parametrar tolkas strikt och
   når SQL endast som bundna värden.
 - Dashboarden läser dagssummor (`site_daily`), inte rådata.

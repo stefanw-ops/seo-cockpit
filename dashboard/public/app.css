@@ -76,6 +76,14 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 .data td .sub { display: none; margin-top: 2px; }
 
 .foot { line-height: 1.5; max-width: 720px; }
+#app { display: flex; flex-direction: column; gap: 24px; }
+#app[hidden] { display: none; }
+.login { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form input { width: 100%; }
+.primary { min-height: 44px; border: 0; border-radius: 8px; background: var(--ink); color: #FFF; font-weight: 600; cursor: pointer; }
+.primary:disabled { opacity: .6; cursor: default; }
+.link-btn { min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--ink-2); text-decoration: underline; cursor: pointer; }
 
 @media (max-width: 640px) {
   .wrap { padding: 20px 16px 40px; gap: 20px; }
@@ -91,3 +99,5 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
   .data td.text { min-width: 170px; }
   .data td, .data th button { padding-left: 10px; padding-right: 10px; }
 }
+
+body.logged-out .nav, body.logged-out .meta { display: none; }

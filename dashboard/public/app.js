@@ -22,11 +22,51 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+class AuthError extends Error {}
+
 async function api(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new AuthError(body.error || 'Inte inloggad');
   if (!res.ok) throw new Error(body.error || `Fel ${res.status}`);
   return body;
+}
+
+function showLogin(message = '') {
+  document.body.classList.add('logged-out');
+  $('app').hidden = true; $('logout').hidden = true; $('login').hidden = false;
+  $('login-msg').textContent = message;
+  $('password').focus();
+}
+
+function showApp() {
+  document.body.classList.remove('logged-out');
+  $('login').hidden = true; $('app').hidden = false; $('logout').hidden = false;
+}
+
+async function submitLogin(e) {
+  e.preventDefault();
+  const btn = e.submitter ?? document.querySelector('#login-form button');
+  btn.disabled = true; $('login-msg').textContent = 'Loggar in…';
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: $('password').value }),
+    });
+    if (res.status === 204) { $('password').value = ''; await start(); return; }
+    const body = await res.json().catch(() => ({}));
+    $('login-msg').textContent = body.error || `Fel ${res.status}`;
+  } catch {
+    $('login-msg').textContent = 'Kunde inte nå servern.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function logout() {
+  await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  showLogin('Du är utloggad.');
 }
 
 const fmtDate = (d) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '–');
@@ -207,6 +247,7 @@ async function loadTable() {
       : `${nf.format(t.rows.length)} rader.`;
   } catch (e) {
     if (seq !== tableSeq) return;
+    if (e instanceof AuthError) { showLogin(); return; }
     state.rows = []; renderTable();
     $('table-foot').textContent = e.message;
   }
@@ -215,17 +256,24 @@ async function loadTable() {
 async function loadOverview() {
   try {
     const o = await api(`/api/overview?days=${state.days}`);
+    showApp();
     renderMeta(o); renderKpis(o); renderSites(o);
+    return true;
   } catch (e) {
-    showNotice(e.message === 'Inte inloggad'
-      ? 'Du är inte inloggad. Ladda om sidan för att logga in.'
-      : `Kunde inte hämta data: ${e.message}`);
+    if (e instanceof AuthError) { showLogin(); return false; }
+    showApp();
+    showNotice(`Kunde inte hämta data: ${e.message}`);
     $('kpis').replaceChildren();
+    return true;
   }
 }
 
+async function start() {
+  if (await loadOverview()) loadTable();
+}
+
 function init() {
-  $('days').addEventListener('change', (e) => { state.days = Number(e.target.value); loadOverview(); loadTable(); });
+  $('days').addEventListener('change', (e) => { state.days = Number(e.target.value); start(); });
   $('site').addEventListener('change', (e) => { state.site = e.target.value; loadTable(); });
   let timer;
   $('q').addEventListener('input', (e) => {
@@ -238,8 +286,9 @@ function init() {
       state.kind = tab.dataset.kind; state.sort = 'clicks'; state.dir = -1; loadTable();
     });
   }
-  loadOverview();
-  loadTable();
+  $('login-form').addEventListener('submit', submitLogin);
+  $('logout').addEventListener('click', logout);
+  start();
 }
 
 init();

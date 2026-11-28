@@ -1,61 +1,48 @@
 # Fas 2: dashboarden i Cloudflare
 
 Dashboarden är en Cloudflare Worker med statiska filer, i kontot **seo-cockpit**
-och på gratisplanen. Den når databasen via en koppling (bindning) utan nyckel,
-och inloggningen sköts av Cloudflare Access. Databasens id och Access-uppgifterna
-läggs in som byggvariabler hos Cloudflare, inte i det publika repot.
+och på gratisplanen. Den når databasen via en koppling (bindning) utan nyckel.
+Inloggningen sker med ett lösenord som bara finns som krypterad hemlighet i
+Cloudflare. Zero Trust/Access används inte, eftersom det kräver ett betalkort.
 
-## 1. Skapa Workern från repot
+## 1. Skapa Workern från repot (klart 28 november)
 
-I formuläret *Set up your application* (Workers & Pages → Create app → GitHub → `stefanw-ops/seo-cockpit`):
+Workern skapades från repot med:
 
 | Fält | Värde |
 |---|---|
-| **Project name** | `seo-cockpit` |
-| **Build command** | `node scripts/write-config.mjs` |
-| **Deploy command** | `npx wrangler deploy` (står redan där) |
-| **Preview command** | spelar ingen roll, förhandsbyggen stängs av nedan |
-| **Enable Preview builds** | **av** |
-| **Protect with Cloudflare Access** | **på** |
+| Path / Root directory | `/dashboard` |
+| Build command | `node scripts/write-config.mjs` |
+| Deploy command | `npx wrangler deploy` |
+| Preview builds | av |
+| Byggvariabel `D1_DATABASE_ID` | databasens id |
 
-Öppna **Advanced settings**:
+Varje push till `main` bygger om Workern automatiskt.
 
-- **Root directory** (kan heta *Path*): `dashboard`
-- **Build variables**: lägg till `D1_DATABASE_ID` med databasens id (samma värde som secreten i GitHub).
-  Finns inget fält för byggvariabler här, gör det efter skapandet under
-  **Settings → Build → Variables and secrets**.
+## 2. Sätt lösenordet
 
-Klicka **Deploy**. I bygg-loggen ska det stå
-`wrangler.json skriven. Databas kopplad: ja. Access-kontroll: nej.` Att Access-kontrollen
-är *nej* är väntat än så länge.
+1. Skapa ett långt, slumpat lösenord i din lösenordshanterare, minst 20 tecken.
+   Under 16 tecken vägrar dashboarden använda det. Skicka det aldrig i chatten.
+2. Gå till Workern **seo-cockpit → Settings → Variables and secrets**.
+   Det är de vanliga variablerna för Workern, **inte** byggvariablerna under *Build*.
+3. **Add** → **Type: Secret** → **Variable name:** `LOGIN_PASSWORD` → klistra in lösenordet → **Deploy** (eller **Save**).
 
-Om Cloudflare frågar efter ett teamnamn för Zero Trust när Access slås på: välj ett
-kort namn, till exempel `stefanw`, och planen **Free**. Om du blir ombedd att lägga
-in ett betalkort, avbryt och säg till.
+Hemligheten ligger kvar vid varje ny deploy. Byter du lösenordet loggas alla webbläsare ut.
 
-## 2. Kontrollera inloggningsregeln
+## 3. Kontroll (klart-kriteriet)
 
-1. Gå till **Zero Trust → Access → Applications** och öppna applikationen som skapades för `seo-cockpit`.
-2. Kontrollera **Policies**: bara din egen e-postadress ska vara tillåten. Ta bort allt annat.
-3. Kontrollera att den skyddar adressen `seo-cockpit.<ditt-konto>.workers.dev`.
-4. Kopiera **Application Audience (AUD) Tag** (under *Basic information* eller *Additional settings*).
-5. Notera teamets adress: `<teamnamn>.cloudflareaccess.com`.
+1. Öppna `https://seo-cockpit.seo-cockpit-517.workers.dev`. Du ska se en inloggningsruta, inga siffror.
+2. Logga in. Dashboarden visar nyckeltal, sajter och tabellen, och uppe till höger *Data t.o.m.* och *senaste synk*.
+3. Gör samma sak på telefonen. Sessionen gäller i 30 dagar per webbläsare.
+4. Öppna `https://seo-cockpit.seo-cockpit-517.workers.dev/api/overview` i ett privat fönster.
+   Svaret ska vara `{"error":"Inte inloggad"}`, aldrig siffror.
 
-## 3. Lägg in Access-uppgifterna och bygg om
+## Skydd
 
-I Workern: **Settings → Build → Variables and secrets**, lägg till:
-
-| Namn | Värde |
-|---|---|
-| `ACCESS_TEAM_DOMAIN` | `<teamnamn>.cloudflareaccess.com` (utan `https://`) |
-| `ACCESS_AUD` | AUD-taggen från steg 2 |
-
-Bygg om: **Deployments → View build → Retry build**, eller gör en ny commit.
-Bygg-loggen ska nu visa `Databas kopplad: ja. Access-kontroll: ja.`
-
-## 4. Kontroll (klart-kriteriet)
-
-1. Öppna `https://seo-cockpit.<ditt-konto>.workers.dev` i ett privat fönster. Du ska först mötas av Cloudflares inloggning.
-2. Logga in med koden från e-posten. Dashboarden visar nyckeltal, sajter och tabellen, och uppe till höger *Data t.o.m.* och *senaste synk*.
-3. Gör samma sak på telefonen.
-4. Öppna `https://seo-cockpit.<ditt-konto>.workers.dev/api/overview` i ett privat fönster utan att logga in. Du ska få inloggningssidan, aldrig siffror.
+- Lösenordet jämförs i konstant tid. Max 5 försök per minut och adress.
+- Sessionen är en signerad kaka (`HttpOnly`, `Secure`, `SameSite=Strict`) som sidans
+  skript inte kan läsa och som aldrig skickas från andra sajter.
+- In- och utloggning godtas bara från dashboardens egen adress.
+- API:et läser bara. Utan giltig session svarar det 401 och rör inte databasen.
+- Vill du senare använda Cloudflare Access i stället: lägg in byggvariablerna
+  `ACCESS_TEAM_DOMAIN` och `ACCESS_AUD`, så godtas även en Access-inloggning.

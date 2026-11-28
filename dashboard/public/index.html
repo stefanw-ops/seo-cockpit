@@ -32,10 +32,25 @@
         </select>
       </label>
       <span id="through" class="muted"></span>
+      <button type="button" id="logout" class="link-btn" hidden>Logga ut</button>
     </div>
   </header>
 
   <div id="notice" class="notice" hidden></div>
+
+  <section id="login" class="login" hidden aria-labelledby="login-h">
+    <h2 id="login-h">Logga in</h2>
+    <form id="login-form" class="login-form">
+      <label class="field">
+        <span class="field-label">Lösenord</span>
+        <input id="password" type="password" autocomplete="current-password" required maxlength="1000">
+      </label>
+      <button type="submit" class="primary">Logga in</button>
+    </form>
+    <p id="login-msg" class="muted small" role="status"></p>
+  </section>
+
+  <div id="app">
 
   <section class="kpis" id="kpis" aria-label="Nyckeltal">
     <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
@@ -79,6 +94,8 @@
     </div>
     <p id="table-foot" class="muted small"></p>
   </section>
+
+  </div>
 
   <footer class="foot muted small">
     Siffrorna kommer från Search Console och är slutgiltiga. Sökfrågenivån saknar sökfrågor som Google
