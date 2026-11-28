@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, PRIOR, SETTINGS } from '../src/analyze.js';
+import { loadMigrations } from '../src/migrate.js';
+
+let sqlite;
+try { sqlite = await import('node:sqlite'); } catch { sqlite = null; }
+const skip = !sqlite;
+
+function memoryD1() {
+  const raw = new sqlite.DatabaseSync(':memory:');
+  return {
+    raw,
+    async query(sql, params = []) {
+      const stmt = raw.prepare(sql);
+      if (/^\s*(SELECT|WITH)/i.test(sql)) return { rows: stmt.all(...params), meta: {} };
+      const r = stmt.run(...params);
+      return { rows: [], meta: { changes: Number(r.changes) } };
+    },
+  };
+}
+
+test('curve: without own data it is the prior; it never rises with position', () => {
+  const c = buildCurves([]);
+  assert.ok(Math.abs(c.global[1] - PRIOR[1]) < 1e-12);
+  assert.ok(Math.abs(c.global[3] - PRIOR[3]) < 1e-12);
+  for (let b = 2; b < c.global.length; b++) assert.ok(c.global[b] <= c.global[b - 1]);
+});
+
+test('curve: plenty of own data outweighs the prior', () => {
+  const rows = Array.from({ length: 50 }, () => ({ market: 'se', position: 3, clicks: 2, impressions: 100 }));
+  const c = buildCurves(rows);   // own CTR at position 3 = 2 % over 5 000 impressions
+  assert.ok(c.global[3] < 0.025 && c.global[3] > 0.02, `got ${c.global[3]}`);
+  assert.ok(expectedCtr(c, 3, 'se') < 0.03);
+  assert.ok(Math.abs(expectedCtr(c, 3, 'us') - c.global[3]) < 1e-12, 'unknown market falls back to the global curve');
+  // Interpolation between positions.
+  const mid = expectedCtr(c, 4.5, null);
+  assert.ok(mid <= c.global[4] && mid >= c.global[5]);
+});
+
+const curves = buildCurves([]);   // = prior, easy to reason about
+const q = (over) => ({ site_id: 1, query_id: 1, page_id: 1, market: null, clicks: 0, impressions: 200, position: 7, pages: 1, brand: false, ...over });
+
+test('near top 3: valued as clicks at position 3 minus clicks today, per month', () => {
+  const [f] = findOpportunities([q({ clicks: 4 })], curves);
+  assert.equal(f.type, 'near_top3');
+  assert.equal(f.value_clicks, Math.round((200 * PRIOR[3] - 4) * (30 / 28) * 10) / 10);
+  assert.equal(f.evidence.position, 7);
+  assert.equal(f.evidence.expected_ctr_at_target, PRIOR[3]);
+});
+
+test('low CTR: only in the top 3 and only when clearly below the curve', () => {
+  const low = findOpportunities([q({ position: 2, clicks: 3, impressions: 200 })], curves);
+  assert.equal(low[0].type, 'low_ctr');           // 1,5 % against an expected ~16 %
+  const fine = findOpportunities([q({ position: 2, clicks: 30, impressions: 200 })], curves);
+  assert.equal(fine.length, 0);                   // 15 % is normal for position 2
+});
+
+test('noise, brand and position limits filter findings out', () => {
+  assert.equal(findOpportunities([q({ impressions: SETTINGS.minImpressions - 1 })], curves).length, 0);
+  assert.equal(findOpportunities([q({ brand: true })], curves).length, 0);
+  assert.equal(findOpportunities([q({ position: 16 })], curves).length, 0);
+  assert.equal(findOpportunities([q({ position: 3.5, clicks: 20 })], curves).length, 0);  // fine CTR at 3,5
+  // The two types never overlap: a query at 4-15 is only ever near_top3.
+  const both = findOpportunities([q({ position: 5, clicks: 0 })], curves);
+  assert.deepEqual(both.map((f) => f.type), ['near_top3']);
+});
+
+test('ISO weeks', () => {
+  assert.equal(isoWeek('2026-11-28'), '2026-W48');
+  assert.equal(isoWeek('2026-11-30'), '2026-W49');
+  assert.equal(isoWeek('2027-01-01'), '2026-W53');
+  assert.equal(isoWeek('2026-01-01'), '2026-W01');
+});
+
+async function seeded() {
+  const db = memoryD1();
+  for (const s of await loadMigrations()) db.raw.exec(s);
+  db.raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:golfbanor.example')");
+  db.raw.exec("INSERT INTO pages (id, site_id, url, market) VALUES (1, 1, 'https://golfbanor.example/se/a', 'se'), (2, 1, 'https://golfbanor.example/se/b', 'se')");
+  db.raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'golf stockholm'), (2, 1, 'golfbanor kontakt'), (3, 1, 'putt')");
+  const ins = db.raw.prepare("INSERT INTO query_page_day VALUES (1, ?, ?, ?, '', '', ?, ?, ?)");
+  for (let i = 0; i < 28; i++) {
+    const date = new Date(Date.parse('2026-11-25T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10);
+    // (date, page_id, query_id, clicks, impressions, pos_sum)
+    ins.run(date, 1, 1, 0, 8, 8 * 7);     // 'golf stockholm' at 7: near top 3
+    ins.run(date, 2, 1, 0, 1, 1 * 7);     //   ... a second page for the same query
+    ins.run(date, 1, 2, 0, 9, 9 * 6);     // brand query: never a finding
+    ins.run(date, 2, 3, 0, 1, 1 * 9);     // too few impressions
+    db.raw.prepare('INSERT OR IGNORE INTO site_daily VALUES (1, ?, 0, 1, 1, 1)').run(date);
+  }
+  return db;
+}
+
+test('analysis on the database: stores findings with evidence and replaces open ones', { skip }, async () => {
+  const db = await seeded();
+  const r = await runAnalysis(db, { week: '2026-W48' });
+  assert.equal(r.findings.length, 1);
+  const rows = db.raw.prepare('SELECT * FROM findings').all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, 'near_top3');
+  assert.equal(rows[0].page_id, 1);                 // the page with most impressions
+  const ev = JSON.parse(rows[0].evidence);
+  assert.equal(ev.impressions, 28 * 9); assert.equal(ev.pages, 2);
+  assert.deepEqual(ev.period, { from: '2026-10-29', to: '2026-11-25' });
+
+  // Re-running the same week replaces open findings but keeps handled ones.
+  db.raw.exec("UPDATE findings SET status = 'done'");
+  await runAnalysis(db, { week: '2026-W48' });
+  assert.deepEqual(db.raw.prepare('SELECT status FROM findings ORDER BY id').all().map((x) => x.status), ['done', 'open']);
+  await runAnalysis(db, { week: '2026-W48' });
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM findings WHERE status = 'open'").get().n, 1);
+});
+
+test('the nightly run analyses once per week', { skip }, async () => {
+  const db = await seeded();
+  assert.ok(await maybeAnalyze(db, '2026-11-28'));
+  assert.equal(await maybeAnalyze(db, '2026-11-29'), null);   // same week (Sunday)
+  assert.ok(await maybeAnalyze(db, '2026-11-30'));             // Monday: new week
+});

@@ -296,3 +296,23 @@ test('overview: a site younger than the previous period is not compared', { skip
   assert.equal(o.sites[0].comparable, false);   // first data 20 Oct, previous period starts 30 Sep
   assert.equal(o.totals.comparable, false);
 });
+
+test('findings API: this week\'s open findings with names, most valuable first', { skip }, async () => {
+  const { findings } = await import('../dashboard/lib/queries.js');
+  const raw = new sqlite.DatabaseSync(':memory:');
+  for (const s of await loadMigrations()) raw.exec(s);
+  raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:golf.example')");
+  raw.exec("INSERT INTO pages (id, site_id, url) VALUES (1, 1, 'https://golf.example/a')");
+  raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'golf <b>')");
+  raw.exec(`INSERT INTO meta (key, value) VALUES ('analysis', '{"week":"2026-W48","from":"2026-10-29","to":"2026-11-25"}')`);
+  raw.exec(`INSERT INTO findings (site_id, week, type, page_id, query_id, value_clicks, evidence, status) VALUES
+    (1, '2026-W48', 'near_top3', 1, 1, 12.5, '{"position":7}', 'open'),
+    (1, '2026-W48', 'low_ctr', 1, 1, 30, '{"position":2}', 'open'),
+    (1, '2026-W48', 'low_ctr', 1, 1, 99, '{}', 'done'),
+    (1, '2026-W47', 'near_top3', 1, 1, 50, '{}', 'open')`);
+  const f = await findings(d1Binding(raw));
+  assert.deepEqual(f.items.map((i) => i.value), [30, 12.5]);
+  assert.equal(f.total, 2); assert.equal(f.totalValue, 43);
+  assert.equal(f.items[0].site, 'golf.example'); assert.equal(f.items[0].query, 'golf <b>');
+  assert.equal(f.analysis.week, '2026-W48');
+});

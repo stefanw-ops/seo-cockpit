@@ -132,3 +132,35 @@ export async function table(db, { kind, site, q, days }) {
   }));
   return { through, period: p, rows, truncated: results.length > TABLE_LIMIT };
 }
+
+// This week's open findings, most valuable first.
+export async function findings(db) {
+  const metaRow = await db.prepare("SELECT value FROM meta WHERE key = 'analysis'").first();
+  const analysis = metaRow ? JSON.parse(metaRow.value) : null;
+  if (!analysis) return { analysis: null, items: [], total: 0, totalValue: 0 };
+  const { results } = await db.prepare(
+    `SELECT f.id, f.type, f.value_clicks, f.evidence, f.site_id, s.label, s.property, p.url, q.query
+     FROM findings f
+     JOIN sites s ON s.id = f.site_id
+     LEFT JOIN pages p ON p.id = f.page_id
+     LEFT JOIN queries q ON q.id = f.query_id
+     WHERE f.week = ? AND f.status = 'open'
+     ORDER BY f.value_clicks DESC LIMIT 200`,
+  ).bind(analysis.week).all();
+  const items = results.map((r) => ({
+    id: r.id,
+    type: r.type,
+    value: r.value_clicks,
+    siteId: r.site_id,
+    site: r.label || siteName(r.property),
+    page: r.url,
+    query: r.query,
+    evidence: JSON.parse(r.evidence ?? '{}'),
+  }));
+  return {
+    analysis: { week: analysis.week, from: analysis.from, to: analysis.to, computedAt: analysis.computed_at },
+    items,
+    total: items.length,
+    totalValue: Math.round(items.reduce((a, f) => a + f.value, 0)),
+  };
+}

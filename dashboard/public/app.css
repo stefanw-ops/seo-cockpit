@@ -30,7 +30,7 @@ button, select, input { font-family: inherit; font-size: 14px; color: var(--ink)
 .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink);
   border-radius: 12px; padding: 14px 18px; font-size: 14px; line-height: 1.45; }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
 .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
   display: flex; flex-direction: column; gap: 6px; min-height: 112px; }
 .kpi-label { font-size: 13px; color: var(--muted); font-weight: 500; }
@@ -101,4 +101,16 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
   .data td, .data th button { padding-left: 10px; padding-right: 10px; }
 }
 
+.actions { display: flex; flex-direction: column; gap: 12px; }
+.action { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+  display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-start; }
+.action-gain { flex: 0 0 96px; display: flex; flex-direction: column; gap: 2px; }
+.action-gain .num { font-size: 26px; color: var(--up); }
+.action-body { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.action-tags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; font-weight: 600; }
+.chip { padding: 4px 8px; border-radius: 6px; background: var(--chip-bg); color: var(--chip-ink); }
+.action-page { color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
+.action-title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.action-text { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.action-evidence { font-size: 12px; color: var(--muted); line-height: 1.45; }
 body.logged-out .nav, body.logged-out .meta { display: none; }

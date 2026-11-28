@@ -9,7 +9,7 @@ on:
       task:
         description: 'Uppgift'
         type: choice
-        options: [sync, check, setup, redo, probe]
+        options: [sync, check, setup, redo, probe, analyze]
         default: sync
       date:
         description: 'Datum för redo och probe (ÅÅÅÅ-MM-DD)'

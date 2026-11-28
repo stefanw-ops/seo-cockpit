@@ -7,7 +7,7 @@ const pf = new Intl.NumberFormat('sv-SE', { style: 'percent', minimumFractionDig
 const df = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const COLORS = { up: 'var(--up)', down: 'var(--down)', flat: 'var(--flat)' };
 
-const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [] };
+const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [], findings: null, showAll: false };
 
 const $ = (id) => document.getElementById(id);
 function el(tag, attrs = {}, ...children) {
@@ -148,6 +148,11 @@ function renderKpis(o) {
     ['CTR', fmtCtr(c.ctr), ctrChange(c.ctr, p.ctr, cmp)],
     ['Snittposition', fmtPos(c.position), change(c.position, p.position, { lowerIsBetter: true, asPoints: true, comparable: cmp })],
   ];
+  if (state.findings?.analysis) {
+    const f = state.findings;
+    items.push(['Öppna åtgärder', nf.format(f.total), { text: `vecka ${f.analysis.week.split('-W')[1]}`, color: COLORS.flat }]);
+    items.push(['Möjliga extra klick per månad', `+${nf.format(f.totalValue)}`, { text: 'om alla åtgärder genomförs', color: COLORS.flat }]);
+  }
   for (const [label, value, ch] of items) {
     box.append(el('div', { class: 'kpi' },
       el('div', { class: 'kpi-label' }, label),
@@ -173,7 +178,9 @@ function renderSites(o) {
       type: 'button', class: 'site', 'aria-label': `Visa sidor för ${s.name}`,
       onclick: () => { state.site = String(s.id); $('site').value = state.site; loadTable(); $('utforska').scrollIntoView({ behavior: 'smooth' }); },
     },
-    el('div', { class: 'site-name' }, s.name),
+    el('div', { class: 'site-row' },
+      el('span', { class: 'site-name' }, s.name),
+      el('span', { class: 'muted small' }, openCount(s.id) ? `${openCount(s.id)} åtgärder` : '')),
     el('div', { class: 'site-row' },
       el('div', { class: 'site-clicks' },
         el('span', { class: 'num' }, nf.format(s.clicks)),
@@ -181,6 +188,59 @@ function renderSites(o) {
       sparkline(series, ch.color)),
     el('div', { class: 'site-trend', style: `color:${ch.color}` }, ch.text)));
   }
+}
+
+const TYPE_LABEL = { near_top3: 'Nära topp 3', low_ctr: 'Låg CTR' };
+const openCount = (siteId) => state.findings?.items.filter((f) => f.siteId === siteId).length ?? 0;
+const shortDate = (d) => fmtDate(d);
+
+function describe(f) {
+  const e = f.evidence;
+  const q = `”${f.query}”`;
+  if (f.type === 'near_top3') {
+    const shared = e.pages > 1 ? ` ${e.pages} sidor delar på sökfrågan, vilket kan hålla nere placeringen: överväg att samla innehållet på huvudsidan.` : '';
+    return {
+      title: `${q} ligger på plats ${fmtPos(e.position)} med ${nf.format(e.impressions)} visningar`,
+      text: `Förslag: stärk sidan för sökfrågan. Jämför med sidorna på plats 1–3, täck det de svarar på som sidan saknar, och länka hit från närliggande sidor på sajten.${shared}`,
+      evidence: `På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva, i dag ${fmtCtr(e.ctr)} (${nf.format(e.clicks)} klick).`,
+    };
+  }
+  return {
+    title: `${q}: plats ${fmtPos(e.position)} men bara ${fmtCtr(e.ctr)} CTR (väntat cirka ${fmtCtr(e.expected_ctr)})`,
+    text: `Förslag: skriv om titel och metabeskrivning så att de tydligare matchar ${q} och lockar till klick, till exempel med pris, antal eller ort.`,
+    evidence: `${nf.format(e.impressions)} visningar och ${nf.format(e.clicks)} klick. På plats ${fmtPos(e.position)} väntas ${fmtCtr(e.expected_ctr)} CTR enligt din kurva.`,
+  };
+}
+
+function renderFindings() {
+  const box = $('actions'); box.replaceChildren();
+  const f = state.findings;
+  const more = $('actions-more');
+  if (!f?.analysis) {
+    $('actions-note').textContent = '';
+    box.append(el('div', { class: 'empty' }, 'Ingen analys än. Den körs vid veckans första synk.'));
+    more.hidden = true; return;
+  }
+  $('actions-note').textContent = `Vecka ${f.analysis.week.split('-W')[1]} · underlag ${shortDate(f.analysis.from)}–${shortDate(f.analysis.to)} · sorterade efter möjliga extra klick per månad`;
+  if (!f.items.length) { box.append(el('div', { class: 'empty' }, 'Inga åtgärder den här veckan.')); more.hidden = true; return; }
+  const shown = state.showAll ? f.items : f.items.slice(0, 10);
+  for (const item of shown) {
+    const d = describe(item);
+    box.append(el('article', { class: 'action' },
+      el('div', { class: 'action-gain' },
+        el('span', { class: 'num' }, `+${nf.format(Math.round(item.value))}`),
+        el('span', { class: 'muted small' }, 'klick/mån')),
+      el('div', { class: 'action-body' },
+        el('div', { class: 'action-tags' },
+          el('span', { class: 'chip' }, TYPE_LABEL[item.type] ?? item.type),
+          el('span', { class: 'muted' }, item.site),
+          el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
+        el('div', { class: 'action-title' }, d.title),
+        el('div', { class: 'action-text' }, d.text),
+        el('div', { class: 'action-evidence' }, `Underlag: ${d.evidence}`))));
+  }
+  more.hidden = f.items.length <= 10;
+  more.textContent = state.showAll ? 'Visa färre' : `Visa alla ${nf.format(f.items.length)}`;
 }
 
 const COLUMNS = {
@@ -272,7 +332,16 @@ async function loadOverview() {
   }
 }
 
+async function loadFindings() {
+  try { state.findings = await api('/api/findings'); } catch (e) {
+    if (e instanceof AuthError) throw e;
+    state.findings = null;
+  }
+  renderFindings();
+}
+
 async function start() {
+  try { await loadFindings(); } catch { showLogin(); return; }
   if (await loadOverview()) loadTable();
 }
 
@@ -292,6 +361,7 @@ function init() {
   }
   $('login-form').addEventListener('submit', submitLogin);
   $('logout').addEventListener('click', logout);
+  $('actions-more').addEventListener('click', () => { state.showAll = !state.showAll; renderFindings(); });
   start();
 }
 

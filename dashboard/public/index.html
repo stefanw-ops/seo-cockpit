@@ -18,7 +18,7 @@
     <div class="brand">SEO-cockpit</div>
     <nav class="nav" aria-label="Huvudmeny">
       <a href="#" class="nav-item is-active" aria-current="page">Översikt</a>
-      <span class="nav-item is-soon" title="Kommer i fas 3">Åtgärder</span>
+      <a href="#atgarder" class="nav-item">Åtgärder</a>
       <a href="#utforska" class="nav-item">Utforska</a>
       <span class="nav-item is-soon" title="Kommer i fas 4">Uppföljning</span>
     </nav>
@@ -55,6 +55,15 @@
   <section class="kpis" id="kpis" aria-label="Nyckeltal">
     <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
     <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
+  </section>
+
+  <section class="block" id="atgarder" aria-labelledby="actions-h">
+    <div class="block-head">
+      <h2 id="actions-h">Veckans åtgärder</h2>
+      <span id="actions-note" class="muted small"></span>
+    </div>
+    <div id="actions" class="actions"></div>
+    <button type="button" id="actions-more" class="link-btn" hidden></button>
   </section>
 
   <section class="block" aria-labelledby="sites-h">

@@ -1,0 +1,208 @@
+// Weekly analysis: two finding types, each valued in extra clicks per month.
+//
+//   near_top3  A query whose average position is 4-15: value = the clicks it
+//              would get at position 3 minus the clicks it gets now.
+//   low_ctr    A query already in the top 3 (position < 4) whose click rate is
+//              clearly below what that position normally gets: value = the
+//              missing clicks at its current position.
+// The two never overlap, so no click is counted twice.
+//
+// Expected click rate per position comes from Stefan's own data (query level,
+// last 28 days), per market where there is enough data. Where the own data is
+// thin it leans on a rough industry curve (PRIOR). Every finding stores the
+// numbers it was based on, so it can be checked.
+
+import { log } from './log.js';
+import { addDays } from './dates.js';
+
+export const SETTINGS = {
+  windowDays: 28,
+  minImpressions: 50,        // per query and 28 days: below this the numbers are noise
+  nearTop3: { minPos: 4, maxPos: 15, targetPos: 3 },
+  lowCtr: { maxPos: 4, maxShareOfExpected: 0.6, minMissingClicks: 3 },
+  shrinkImpressions: 200,    // how much own data a position needs before it outweighs the prior
+  minValue: 1,               // clicks per month
+};
+
+// Rough industry click rates for desktop and mobile combined (approximate).
+export const PRIOR = [null, 0.28, 0.16, 0.11, 0.08, 0.065, 0.05, 0.04, 0.033, 0.028, 0.024,
+  0.016, 0.014, 0.012, 0.011, 0.01, 0.009, 0.008, 0.007, 0.006, 0.005, 0.003];
+const MAX_BUCKET = PRIOR.length - 1;
+const bucket = (pos) => Math.min(MAX_BUCKET, Math.max(1, Math.round(pos)));
+const MONTH = 30 / 28;
+
+function shrink(sums, base, m) {
+  const curve = [null];
+  for (let b = 1; b <= MAX_BUCKET; b++) {
+    const s = sums[b] ?? { clicks: 0, impressions: 0 };
+    curve[b] = (s.clicks + m * base[b]) / (s.impressions + m);
+  }
+  // A lower position should never be expected to get more clicks than a higher one.
+  for (let b = 2; b <= MAX_BUCKET; b++) curve[b] = Math.min(curve[b], curve[b - 1]);
+  return curve;
+}
+
+// rows: { market, clicks, impressions, position } at query level.
+export function buildCurves(rows, m = SETTINGS.shrinkImpressions) {
+  const global = {}; const byMarket = {};
+  for (const r of rows) {
+    const b = bucket(r.position);
+    for (const target of [global, (byMarket[r.market ?? ''] ??= {})]) {
+      const s = (target[b] ??= { clicks: 0, impressions: 0 });
+      s.clicks += r.clicks; s.impressions += r.impressions;
+    }
+  }
+  const g = shrink(global, PRIOR, m);
+  const markets = {};
+  for (const [market, sums] of Object.entries(byMarket)) markets[market] = shrink(sums, g, m);
+  const ownImpressions = Object.values(global).reduce((a, s) => a + s.impressions, 0);
+  return { global: g, markets, ownImpressions };
+}
+
+export function expectedCtr(curves, position, market) {
+  const c = curves.markets[market ?? ''] ?? curves.global;
+  const p = Math.min(MAX_BUCKET, Math.max(1, position));
+  const lo = Math.floor(p); const hi = Math.min(MAX_BUCKET, lo + 1);
+  return c[lo] + (c[hi] - c[lo]) * (p - lo);
+}
+
+function brandStems(site) {
+  const stems = [];
+  const host = site.property.replace(/^sc-domain:/, '').replace(/^www\./, '');
+  const first = host.split('.')[0].replace(/[^a-z0-9]/gi, '').toLowerCase();
+  if (first.length >= 4) stems.push(first);
+  try { for (const t of JSON.parse(site.brand_terms ?? '[]')) stems.push(String(t).toLowerCase().replace(/[^a-z0-9åäö]/g, '')); } catch { /* ignore */ }
+  return stems.filter(Boolean);
+}
+const isBrand = (query, stems) => {
+  const q = query.toLowerCase().replace(/[^a-z0-9åäö]/g, '');
+  return stems.some((s) => q.includes(s));
+};
+
+const r1 = (x) => Math.round(x * 10) / 10;
+const r4 = (x) => Math.round(x * 10000) / 10000;
+
+// queries: one row per (site, query) with clicks, impressions, position,
+// market and main page. Returns findings ready to store.
+export function findOpportunities(queries, curves, s = SETTINGS) {
+  const out = [];
+  for (const q of queries) {
+    if (q.impressions < s.minImpressions || q.brand) continue;
+    const ctr = q.clicks / q.impressions;
+    const base = {
+      site_id: q.site_id, query_id: q.query_id, page_id: q.page_id,
+    };
+    if (q.position >= s.nearTop3.minPos && q.position <= s.nearTop3.maxPos) {
+      const target = expectedCtr(curves, s.nearTop3.targetPos, q.market);
+      const value = (q.impressions * target - q.clicks) * MONTH;
+      if (value >= s.minValue) {
+        out.push({ ...base, type: 'near_top3', value_clicks: r1(value), evidence: {
+          position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
+          target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages, market: q.market,
+        } });
+      }
+    } else if (q.position < s.lowCtr.maxPos) {
+      const expected = expectedCtr(curves, q.position, q.market);
+      const missing = q.impressions * expected - q.clicks;
+      if (ctr < expected * s.lowCtr.maxShareOfExpected && missing >= s.lowCtr.minMissingClicks) {
+        const value = missing * MONTH;
+        if (value >= s.minValue) {
+          out.push({ ...base, type: 'low_ctr', value_clicks: r1(value), evidence: {
+            position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
+            expected_ctr: r4(expected), pages: q.pages, market: q.market,
+          } });
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => b.value_clicks - a.value_clicks);
+}
+
+export function isoWeek(date) {
+  const d = new Date(`${date}T00:00:00Z`);
+  const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day + 3);
+  const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const week = 1 + Math.round(((d - firstThursday) / 86_400_000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+export async function loadQueries(db, s = SETTINGS) {
+  const { rows: through } = await db.query('SELECT MAX(date) AS d FROM site_daily');
+  const to = through[0]?.d;
+  if (!to) return { to: null, from: null, queries: [], sites: [] };
+  const from = addDays(to, -(s.windowDays - 1));
+
+  const { rows: sites } = await db.query('SELECT id, property, brand_terms FROM sites WHERE active = 1');
+  if (!sites.length) return { to, from, queries: [], sites };
+  const inList = sites.map(() => '?').join(',');
+  // site_id IN (...) with the date range uses the primary key per site.
+  const { rows } = await db.query(
+    `SELECT d.site_id, d.query_id, d.page_id, p.market,
+            SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions, SUM(d.pos_sum) AS pos_sum
+     FROM query_page_day d JOIN pages p ON p.id = d.page_id
+     WHERE d.site_id IN (${inList}) AND d.date BETWEEN ? AND ?
+     GROUP BY d.site_id, d.query_id, d.page_id`,
+    [...sites.map((x) => x.id), from, to],
+  );
+
+  const stems = new Map(sites.map((x) => [x.id, brandStems(x)]));
+  const { rows: names } = await db.query(
+    `SELECT id, query FROM queries WHERE site_id IN (${inList})`, sites.map((x) => x.id),
+  );
+  const text = new Map(names.map((r) => [r.id, r.query]));
+
+  // Combine the pages of each query; the page with most impressions is the main one.
+  const byQuery = new Map();
+  for (const r of rows) {
+    const key = `${r.site_id}:${r.query_id}`;
+    const q = byQuery.get(key) ?? { site_id: r.site_id, query_id: r.query_id, clicks: 0, impressions: 0, pos_sum: 0, pages: 0, top: null };
+    q.clicks += r.clicks; q.impressions += r.impressions; q.pos_sum += r.pos_sum; q.pages += 1;
+    if (!q.top || r.impressions > q.top.impressions) q.top = r;
+    byQuery.set(key, q);
+  }
+  const queries = [...byQuery.values()].filter((q) => q.impressions > 0).map((q) => ({
+    site_id: q.site_id, query_id: q.query_id, page_id: q.top.page_id, market: q.top.market ?? null,
+    clicks: q.clicks, impressions: q.impressions, position: q.pos_sum / q.impressions, pages: q.pages,
+    brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),
+  }));
+  return { to, from, queries, sites };
+}
+
+export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
+  const { to, from, queries } = await loadQueries(db, s);
+  if (!to) { log('Analys hoppades över, ingen data'); return null; }
+  const thisWeek = week ?? isoWeek(new Date().toISOString().slice(0, 10));
+
+  const curves = buildCurves(queries.filter((q) => !q.brand));
+  const findings = findOpportunities(queries, curves, s);
+
+  // Replace this week's open findings; findings someone has acted on stay.
+  await db.query("DELETE FROM findings WHERE week = ? AND status = 'open'", [thisWeek]);
+  for (const f of findings) {
+    await db.query(
+      `INSERT INTO findings (site_id, week, type, page_id, query_id, value_clicks, evidence)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [f.site_id, thisWeek, f.type, f.page_id, f.query_id, f.value_clicks,
+        JSON.stringify({ ...f.evidence, period: { from, to } })],
+    );
+  }
+  const meta = { week: thisWeek, from, to, own_impressions: curves.ownImpressions,
+    curve: curves.global.slice(1, 11).map(r4), computed_at: new Date().toISOString() };
+  await db.query(
+    `INSERT INTO meta (key, value) VALUES ('analysis', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    [JSON.stringify(meta)],
+  );
+  const count = (t) => findings.filter((f) => f.type === t).length;
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr') });
+  return { week: thisWeek, findings };
+}
+
+// Once per ISO week, on the first run of the week.
+export async function maybeAnalyze(db, today) {
+  const week = isoWeek(today);
+  const { rows } = await db.query("SELECT value FROM meta WHERE key = 'analysis'");
+  const last = rows[0] ? JSON.parse(rows[0].value).week : null;
+  if (last === week) return null;
+  return runAnalysis(db, { week });
+}

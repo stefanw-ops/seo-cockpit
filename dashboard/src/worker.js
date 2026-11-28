@@ -7,7 +7,7 @@
 
 import { verifyAccess } from '../lib/auth.js';
 import { verifySession, passwordMatches, sessionCookie, clearCookie, loginConfigured } from '../lib/session.js';
-import { overview, table } from '../lib/queries.js';
+import { overview, table, findings } from '../lib/queries.js';
 import { parseDays, parseTableParams } from '../lib/params.js';
 
 const json = (status, body, extra = {}) => new Response(body === null ? null : JSON.stringify(body), {
@@ -18,6 +18,7 @@ const json = (status, body, extra = {}) => new Response(body === null ? null : J
 const READ_ROUTES = {
   '/api/overview': (db, url) => overview(db, parseDays(url.searchParams.get('days'))),
   '/api/table': (db, url) => table(db, parseTableParams(url.searchParams)),
+  '/api/findings': (db) => findings(db),
 };
 
 // Requests that change state must come from this site itself.

@@ -6,6 +6,8 @@
 //   check  Log in to Search Console and D1, verify read-only access.
 //   redo   Fetch one day again for every site (REDO_DATE=YYYY-MM-DD).
 //          Used to prove that a re-run creates no duplicates.
+//   analyze  Compute this week's findings now (normally done by the first
+//          sync of each week).
 //   probe  Diagnostics for one site and day (PROBE_SITE, REDO_DATE): stores
 //          per-page totals for several dimension sets in the probe table.
 
@@ -17,8 +19,10 @@ import { runSync } from './sync.js';
 import { fetchDay, storeDay } from './collect.js';
 import { isValidDate } from './dates.js';
 import { probe } from './probe.js';
+import { runAnalysis, maybeAnalyze } from './analyze.js';
+import { today } from './dates.js';
 
-const TASKS = new Set(['sync', 'setup', 'check', 'redo', 'probe']);
+const TASKS = new Set(['sync', 'setup', 'check', 'redo', 'probe', 'analyze']);
 const RUN_ID = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
 
 function env() {
@@ -118,7 +122,7 @@ export async function redo(db, gsc, date, writeLog) {
 
 async function main() {
   const task = process.argv[2];
-  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check, redo eller probe.');
+  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check, redo, probe eller analyze.');
 
   const startedAt = new Date().toISOString();
   const cfg = env();
@@ -127,7 +131,7 @@ async function main() {
   log('Startar', { task });
 
   try {
-    if (task === 'sync' || task === 'setup' || task === 'probe') await migrate(db);
+    if (['sync', 'setup', 'probe', 'analyze'].includes(task)) await migrate(db);
 
     const key = readServiceAccount(cfg.gscKey);
     const auth = tokenProvider(key);
@@ -140,7 +144,9 @@ async function main() {
 
     if (task === 'sync') {
       await runSync(db, gsc, { budget: cfg.budget, maxMinutes: cfg.maxMinutes, writeLog });
+      await maybeAnalyze(db, today());
     }
+    if (task === 'analyze') await runAnalysis(db);
     if (task === 'redo') await redo(db, gsc, cfg.redoDate, writeLog);
     if (task === 'probe') await probe(db, gsc, cfg.probeSite, cfg.redoDate, RUN_ID);
     log('Klart', { task });
