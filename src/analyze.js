@@ -22,6 +22,9 @@ export const SETTINGS = {
   lowCtr: { maxPos: 4, maxShareOfExpected: 0.6, minMissingClicks: 3 },
   shrinkImpressions: 200,    // how much own data a position needs before it outweighs the prior
   minValue: 1,               // clicks per month
+  // A query shown for many pages with no clear main page is broader than any
+  // one page (e.g. "golf range" across 19 city pages): not a page action.
+  broad: { minPages: 4, maxMainShare: 0.5 },
 };
 
 // Rough industry click rates for desktop and mobile combined (approximate).
@@ -88,6 +91,7 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
   const out = [];
   for (const q of queries) {
     if (q.impressions < s.minImpressions || q.brand) continue;
+    if (isBroad(q, s)) continue;
     const ctr = q.clicks / q.impressions;
     const base = {
       site_id: q.site_id, query_id: q.query_id, page_id: q.page_id,
@@ -98,7 +102,8 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
       if (value >= s.minValue) {
         out.push({ ...base, type: 'near_top3', value_clicks: r1(value), evidence: {
           position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
-          target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages, market: q.market,
+          target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
+          main_share: r4(q.mainShare ?? 1), market: q.market,
         } });
       }
     } else if (q.position < s.lowCtr.maxPos) {
@@ -109,7 +114,7 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
         if (value >= s.minValue) {
           out.push({ ...base, type: 'low_ctr', value_clicks: r1(value), evidence: {
             position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
-            expected_ctr: r4(expected), pages: q.pages, market: q.market,
+            expected_ctr: r4(expected), pages: q.pages, main_share: r4(q.mainShare ?? 1), market: q.market,
           } });
         }
       }
@@ -117,6 +122,8 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
   }
   return out.sort((a, b) => b.value_clicks - a.value_clicks);
 }
+
+export const isBroad = (q, s = SETTINGS) => q.pages >= s.broad.minPages && q.mainShare < s.broad.maxMainShare;
 
 export function isoWeek(date) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -164,6 +171,7 @@ export async function loadQueries(db, s = SETTINGS) {
   const queries = [...byQuery.values()].filter((q) => q.impressions > 0).map((q) => ({
     site_id: q.site_id, query_id: q.query_id, page_id: q.top.page_id, market: q.top.market ?? null,
     clicks: q.clicks, impressions: q.impressions, position: q.pos_sum / q.impressions, pages: q.pages,
+    mainShare: q.top.impressions / q.impressions,
     brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),
   }));
   return { to, from, queries, sites };
@@ -194,7 +202,8 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     [JSON.stringify(meta)],
   );
   const count = (t) => findings.filter((f) => f.type === t).length;
-  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr') });
+  const broad = queries.filter((q) => !q.brand && q.impressions >= s.minImpressions && isBroad(q, s)).length;
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad });
   return { week: thisWeek, findings };
 }
 

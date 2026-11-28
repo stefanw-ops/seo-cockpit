@@ -63,8 +63,9 @@ Gör så här:
 1. Läs sidan: ${ctx.page}
 2. Sök på "${ctx.query}" och läs sidorna på plats 1–3.
 3. Jämför: vilka frågor, fakta och delar besvarar de som min sida saknar eller gör sämre?
-4. Ge konkreta ändringar i prioritetsordning: nya avsnitt med föreslagna rubriker och innehåll, förbättrad title och H1, och 3–5 interna länkar från andra sidor på sajten med föreslagen länktext.${e.pages > 1 ? `
-5. ${e.pages} sidor på sajten visas för sökfrågan. Bedöm om de konkurrerar med varandra och i så fall vilken som ska vara huvudsida och hur de andra ska hanteras.` : ''}
+4. Kontrollera först att sökfrågan passar sidans ämne och avgränsning. Är sökfrågan bredare eller smalare än sidan, säg det och föreslå var den hör hemma i stället.
+5. Ge konkreta ändringar i prioritetsordning: nya avsnitt med föreslagna rubriker och innehåll, förbättrad title och H1, och 3–5 interna länkar från andra sidor på sajten med föreslagen länktext.${e.pages > 1 ? `
+6. ${e.pages} sidor på sajten visas för sökfrågan. Bedöm om de konkurrerar med varandra och i så fall vilken som ska vara huvudsida och hur de andra ska hanteras.` : ''}
 
 ${RULES}`;
 }

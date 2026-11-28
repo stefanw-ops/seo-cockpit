@@ -199,7 +199,7 @@ function describe(f) {
   const e = f.evidence;
   const q = `”${f.query}”`;
   if (f.type === 'near_top3') {
-    const shared = e.pages > 1 ? ` ${e.pages} sidor delar på sökfrågan, vilket kan hålla nere placeringen: överväg att samla innehållet på huvudsidan.` : '';
+    const shared = e.pages > 1 && e.pages <= 3 ? ` ${e.pages} sidor delar på sökfrågan, vilket kan hålla nere placeringen: överväg att samla innehållet på huvudsidan.` : '';
     return {
       title: `${q} ligger på plats ${fmtPos(e.position)} med ${nf.format(e.impressions)} visningar`,
       text: `Förslag: stärk sidan för sökfrågan. Jämför med sidorna på plats 1–3, täck det de svarar på som sidan saknar, och länka hit från närliggande sidor på sajten.${shared}`,

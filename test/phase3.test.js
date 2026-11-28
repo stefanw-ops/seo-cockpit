@@ -40,7 +40,7 @@ test('curve: plenty of own data outweighs the prior', () => {
 });
 
 const curves = buildCurves([]);   // = prior, easy to reason about
-const q = (over) => ({ site_id: 1, query_id: 1, page_id: 1, market: null, clicks: 0, impressions: 200, position: 7, pages: 1, brand: false, ...over });
+const q = (over) => ({ site_id: 1, query_id: 1, page_id: 1, market: null, clicks: 0, impressions: 200, position: 7, pages: 1, mainShare: 1, brand: false, ...over });
 
 test('near top 3: valued as clicks at position 3 minus clicks today, per month', () => {
   const [f] = findOpportunities([q({ clicks: 4 })], curves);
@@ -118,4 +118,12 @@ test('the nightly run analyses once per week', { skip }, async () => {
   assert.ok(await maybeAnalyze(db, '2026-11-28'));
   assert.equal(await maybeAnalyze(db, '2026-11-29'), null);   // same week (Sunday)
   assert.ok(await maybeAnalyze(db, '2026-11-30'));             // Monday: new week
+});
+
+test('broad queries spread over many pages are not page actions', () => {
+  // "golf range": 19 city pages, the main one has 20 % of the impressions.
+  assert.equal(findOpportunities([q({ pages: 19, mainShare: 0.2 })], curves).length, 0);
+  // Few pages, or one clear main page: still a finding.
+  assert.equal(findOpportunities([q({ pages: 3, mainShare: 0.3 })], curves).length, 1);
+  assert.equal(findOpportunities([q({ pages: 6, mainShare: 0.8 })], curves).length, 1);
 });
