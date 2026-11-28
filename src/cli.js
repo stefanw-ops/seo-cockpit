@@ -6,6 +6,8 @@
 //   check  Log in to Search Console and D1, verify read-only access.
 //   redo   Fetch one day again for every site (REDO_DATE=YYYY-MM-DD).
 //          Used to prove that a re-run creates no duplicates.
+//   probe  Diagnostics for one site and day (PROBE_SITE, REDO_DATE): stores
+//          per-page totals for several dimension sets in the probe table.
 
 import { log, SafeError } from './log.js';
 import { readServiceAccount, tokenProvider, createGsc } from './gsc.js';
@@ -14,8 +16,9 @@ import { loadMigrations } from './migrate.js';
 import { runSync } from './sync.js';
 import { fetchDay, storeDay } from './collect.js';
 import { isValidDate } from './dates.js';
+import { probe } from './probe.js';
 
-const TASKS = new Set(['sync', 'setup', 'check', 'redo']);
+const TASKS = new Set(['sync', 'setup', 'check', 'redo', 'probe']);
 const RUN_ID = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
 
 function env() {
@@ -29,6 +32,7 @@ function env() {
     budget: Number(process.env.D1_WRITE_BUDGET) || 80000,
     maxMinutes: Number(process.env.MAX_MINUTES) || 150,
     redoDate: process.env.REDO_DATE,
+    probeSite: Number(process.env.PROBE_SITE),
   };
 }
 
@@ -114,7 +118,7 @@ export async function redo(db, gsc, date, writeLog) {
 
 async function main() {
   const task = process.argv[2];
-  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check eller redo.');
+  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check, redo eller probe.');
 
   const startedAt = new Date().toISOString();
   const cfg = env();
@@ -123,7 +127,7 @@ async function main() {
   log('Startar', { task });
 
   try {
-    if (task === 'sync' || task === 'setup') await migrate(db);
+    if (task === 'sync' || task === 'setup' || task === 'probe') await migrate(db);
 
     const key = readServiceAccount(cfg.gscKey);
     const auth = tokenProvider(key);
@@ -138,6 +142,7 @@ async function main() {
       await runSync(db, gsc, { budget: cfg.budget, maxMinutes: cfg.maxMinutes, writeLog });
     }
     if (task === 'redo') await redo(db, gsc, cfg.redoDate, writeLog);
+    if (task === 'probe') await probe(db, gsc, cfg.probeSite, cfg.redoDate, RUN_ID);
     log('Klart', { task });
   } catch (err) {
     // Store the full detail in the private database if it is reachable.

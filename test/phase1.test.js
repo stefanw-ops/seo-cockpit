@@ -239,3 +239,23 @@ test('token provider renews after 45 minutes', async () => {
   t = 44 * 60_000; assert.equal(await get(), 't1');
   t = 46 * 60_000; assert.equal(await get(), 't2');
 });
+
+test('probe stores per-variant totals and refuses bad input', { skip }, async () => {
+  const { probe } = await import('../src/probe.js');
+  const db = await freshDb();
+  await db.query("INSERT INTO sites (property) VALUES ('sc-domain:x.example')");
+  const gsc = {
+    async query(p, b) {
+      if (b.dimensions[0] === 'date') return { rows: [{ keys: [b.startDate], clicks: 2, impressions: 48 }] };
+      const extra = b.dimensions.length - 1;   // more dimensions -> fewer rows, like the suspected loss
+      return { rows: [{ keys: ['https://x.example/a', 'x', 'y'].slice(0, b.dimensions.length), clicks: 1, impressions: 48 - 5 * extra }] };
+    },
+  };
+  await probe(db, gsc, 1, '2026-11-20', 'r1');
+  const got = Object.fromEntries(db.raw.prepare("SELECT variant, impressions FROM probe WHERE page IS NULL").all().map((r) => [r.variant, r.impressions]));
+  assert.equal(got.site_by_property, 48);
+  assert.equal(got.page_sum, 48);
+  assert.equal(got.page_country_device_sum, 38);
+  await assert.rejects(probe(db, gsc, 0, '2026-11-20', 'r'), /Sajt/);
+  await assert.rejects(probe(db, gsc, 1, 'x', 'r'), /Datum/);
+});

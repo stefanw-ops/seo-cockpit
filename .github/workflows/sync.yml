@@ -9,10 +9,14 @@ on:
       task:
         description: 'Uppgift'
         type: choice
-        options: [sync, check, setup, redo]
+        options: [sync, check, setup, redo, probe]
         default: sync
       date:
-        description: 'Datum för redo (ÅÅÅÅ-MM-DD)'
+        description: 'Datum för redo och probe (ÅÅÅÅ-MM-DD)'
+        type: string
+        required: false
+      site:
+        description: 'Sajtnummer för probe'
         type: string
         required: false
 
@@ -36,6 +40,7 @@ jobs:
         env:
           TASK: ${{ inputs.task || 'sync' }}
           REDO_DATE: ${{ inputs.date }}
+          PROBE_SITE: ${{ inputs.site }}
           GSC_SA_KEY_B64: ${{ secrets.GSC_SA_KEY_B64 }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
