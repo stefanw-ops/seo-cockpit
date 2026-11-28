@@ -31,3 +31,12 @@ test('a prompt is plain text: odd characters in queries pass through unchanged',
   const p = buildPrompt({ ...base, type: 'near_top3', query: '<script>alert(1)</script>', evidence: {} });
   assert.ok(p.includes('"<script>alert(1)</script>"'));   // shown via textarea.value, never as HTML
 });
+
+test('broad query prompt points at the overview page', () => {
+  const p = buildPrompt({ ...base, type: 'broad', query: 'golf range', page: 'https://r.example/driving-ranges/', evidence: {
+    position: 12.2, impressions: 207, clicks: 0, ctr: 0, pages: 19, main_share: 0.2, hub_url: 'https://r.example/driving-ranges/', hub_exists: true,
+    examples: ['https://r.example/driving-ranges/los-angeles-ca/'], target_position: 3, period: { from: '2026-10-29', to: '2026-11-25' } } });
+  for (const s of ['Föreslagen översiktssida: https://r.example/driving-ranges/', '19', '20,0 %', 'los-angeles-ca', 'undersidorna ska länka']) {
+    assert.ok(p.includes(s), `missing: ${s}`);
+  }
+});

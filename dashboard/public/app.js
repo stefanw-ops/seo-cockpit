@@ -191,13 +191,24 @@ function renderSites(o) {
   }
 }
 
-const TYPE_LABEL = { near_top3: 'Nära topp 3', low_ctr: 'Låg CTR' };
+const TYPE_LABEL = { near_top3: 'Nära topp 3', low_ctr: 'Låg CTR', broad: 'Bred sökfråga' };
 const openCount = (siteId) => state.findings?.items.filter((f) => f.siteId === siteId).length ?? 0;
 const shortDate = (d) => fmtDate(d);
 
 function describe(f) {
   const e = f.evidence;
   const q = `”${f.query}”`;
+  if (f.type === 'broad') {
+    const hub = pathOf(e.hub_url ?? '');
+    const examples = (e.examples ?? []).map(pathOf).join(', ');
+    return {
+      title: `${q} visas för ${nf.format(e.pages)} sidor under ${hub}, snittplats ${fmtPos(e.position)}`,
+      text: e.hub_exists
+        ? `Förslag: gör ${hub} till sidan för sökfrågan. Bygg ut den så att den svarar på den breda frågan, och länka dit från undersidorna med en länktext som matchar sökfrågan.`
+        : `Förslag: skapa en översiktssida på ${hub} som svarar på den breda frågan och länkar vidare till undersidorna, och länka dit från dem.`,
+      evidence: `${nf.format(e.impressions)} visningar, ${nf.format(e.clicks)} klick. Ingen sida har hälften av visningarna (största: ${fmtCtr(e.main_share)}). Till exempel ${examples}. På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva.`,
+    };
+  }
   if (f.type === 'near_top3') {
     const shared = e.pages > 1 && e.pages <= 3 ? ` ${e.pages} sidor delar på sökfrågan, vilket kan hålla nere placeringen: överväg att samla innehållet på huvudsidan.` : '';
     return {

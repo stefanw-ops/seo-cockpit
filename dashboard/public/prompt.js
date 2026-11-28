@@ -33,6 +33,31 @@ const RULES = `Regler:
 
 export function buildPrompt(ctx) {
   const e = ctx.evidence ?? {};
+  if (ctx.type === 'broad') {
+    const ex = (e.examples ?? []).map((u) => `- ${u}`).join('\n') || '- (inga exempel)';
+    return `Du är en erfaren SEO-specialist. En bred sökfråga sprids över många av min sajts undersidor utan att någon av dem tar den. Hjälp mig samla den på rätt översiktssida.
+
+Sajt: ${ctx.site}
+Sökfråga: "${ctx.query}"
+Föreslagen översiktssida: ${e.hub_url}${e.hub_exists ? '' : ' (finns inte i min data, kanske behöver den skapas)'}${e.hub_shown_for_query ? ' (visas redan för sökfrågan)' : ''}
+
+Data från Google Search Console, ${day(e.period?.from)}–${day(e.period?.to)}:
+- Snittposition: ${pos(e.position)}
+- Visningar: ${nf.format(e.impressions ?? 0)}, klick: ${nf.format(e.clicks ?? 0)}, CTR: ${pct(e.ctr)}
+- Antal sidor som visas för sökfrågan: ${nf.format(e.pages ?? 0)}, den största har ${pct(e.main_share)} av visningarna
+- Bedömd potential på plats ${e.target_position ?? 3}: cirka +${nf.format(Math.round(ctx.value))} klick per månad
+
+Undersidor som visas mest för sökfrågan:
+${ex}
+
+Gör så här:
+1. Läs översiktssidan${e.hub_exists ? '' : ' om den finns'} och ett par av undersidorna.
+2. Sök på "${ctx.query}" och läs sidorna på plats 1–3. Vilken typ av sida vinner: översikt, lista, guide?
+3. Föreslå hur översiktssidan ska se ut för att ta sökfrågan: rubriker, innehåll, title och H1.
+4. Föreslå hur undersidorna ska länka till översiktssidan (placering och länktext), och om något på undersidorna bör ändras så att de inte konkurrerar om den breda sökfrågan.
+
+${RULES}`;
+  }
   if (ctx.type === 'low_ctr') {
     return `Du är en erfaren SEO-specialist. Min sida rankar redan högt för en sökfråga men får för få klick. Hjälp mig få fler att klicka.
 

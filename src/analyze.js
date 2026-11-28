@@ -5,7 +5,10 @@
 //   low_ctr    A query already in the top 3 (position < 4) whose click rate is
 //              clearly below what that position normally gets: value = the
 //              missing clicks at its current position.
-// The two never overlap, so no click is counted twice.
+//   broad      A query shown for many pages with no clear main page, like
+//              "golf range" across 19 city pages: aimed at the closest common
+//              parent page (e.g. /driving-ranges/), which may need creating.
+// The types never overlap, so no click is counted twice.
 //
 // Expected click rate per position comes from Stefan's own data (query level,
 // last 28 days), per market where there is enough data. Where the own data is
@@ -91,8 +94,21 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
   const out = [];
   for (const q of queries) {
     if (q.impressions < s.minImpressions || q.brand) continue;
-    if (isBroad(q, s)) continue;
     const ctr = q.clicks / q.impressions;
+    if (isBroad(q, s)) {
+      if (!q.hub || q.position < s.nearTop3.minPos || q.position > s.nearTop3.maxPos) continue;
+      const target = expectedCtr(curves, s.nearTop3.targetPos, q.market);
+      const value = (q.impressions * target - q.clicks) * MONTH;
+      if (value >= s.minValue) {
+        out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.hub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
+          position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
+          target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
+          main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
+          hub_shown_for_query: Boolean(q.hub.shown), examples: q.examples, market: q.market,
+        } });
+      }
+      continue;
+    }
     const base = {
       site_id: q.site_id, query_id: q.query_id, page_id: q.page_id,
     };
@@ -125,6 +141,25 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
 
 export const isBroad = (q, s = SETTINGS) => q.pages >= s.broad.minPages && q.mainShare < s.broad.maxMainShare;
 
+// Closest common parent of a set of page addresses on the same host:
+// /driving-ranges/los-angeles-ca/ + /driving-ranges/phoenix-az/ -> /driving-ranges/
+export function commonParent(urls) {
+  const parsed = urls.map((u) => { try { return new URL(u); } catch { return null; } }).filter(Boolean);
+  if (!parsed.length) return null;
+  const hosts = new Set(parsed.map((u) => u.origin));
+  if (hosts.size !== 1) return null;
+  const parts = parsed.map((u) => u.pathname.split('/').filter(Boolean));
+  const common = [];
+  for (let i = 0; ; i++) {
+    const seg = parts[0][i];
+    if (seg === undefined || !parts.every((p) => p[i] === seg)) break;
+    common.push(seg);
+  }
+  const trailing = parsed.filter((u) => u.pathname.endsWith('/')).length >= parsed.length / 2;
+  const path = common.length ? `/${common.join('/')}${trailing ? '/' : ''}` : '/';
+  return `${parsed[0].origin}${path}`;
+}
+
 export function isoWeek(date) {
   const d = new Date(`${date}T00:00:00Z`);
   const day = (d.getUTCDay() + 6) % 7;
@@ -145,7 +180,7 @@ export async function loadQueries(db, s = SETTINGS) {
   const inList = sites.map(() => '?').join(',');
   // site_id IN (...) with the date range uses the primary key per site.
   const { rows } = await db.query(
-    `SELECT d.site_id, d.query_id, d.page_id, p.market,
+    `SELECT d.site_id, d.query_id, d.page_id, p.market, p.url,
             SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions, SUM(d.pos_sum) AS pos_sum
      FROM query_page_day d JOIN pages p ON p.id = d.page_id
      WHERE d.site_id IN (${inList}) AND d.date BETWEEN ? AND ?
@@ -163,15 +198,27 @@ export async function loadQueries(db, s = SETTINGS) {
   const byQuery = new Map();
   for (const r of rows) {
     const key = `${r.site_id}:${r.query_id}`;
-    const q = byQuery.get(key) ?? { site_id: r.site_id, query_id: r.query_id, clicks: 0, impressions: 0, pos_sum: 0, pages: 0, top: null };
-    q.clicks += r.clicks; q.impressions += r.impressions; q.pos_sum += r.pos_sum; q.pages += 1;
+    const q = byQuery.get(key) ?? { site_id: r.site_id, query_id: r.query_id, clicks: 0, impressions: 0, pos_sum: 0, pages: 0, top: null, rows: [] };
+    q.clicks += r.clicks; q.impressions += r.impressions; q.pos_sum += r.pos_sum; q.pages += 1; q.rows.push(r);
     if (!q.top || r.impressions > q.top.impressions) q.top = r;
     byQuery.set(key, q);
   }
+  // Page ids by address, to know whether a common parent page already exists.
+  const { rows: pageRows } = await db.query(`SELECT id, site_id, url FROM pages WHERE site_id IN (${inList})`, sites.map((x) => x.id));
+  const pageId = new Map(pageRows.map((p) => [`${p.site_id} ${p.url}`, p.id]));
+  const hubFor = (q) => {
+    const url = commonParent(q.rows.map((r) => r.url));
+    if (!url) return null;
+    const id = pageId.get(`${q.site_id} ${url}`) ?? null;
+    return { url, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
+  };
+
   const queries = [...byQuery.values()].filter((q) => q.impressions > 0).map((q) => ({
     site_id: q.site_id, query_id: q.query_id, page_id: q.top.page_id, market: q.top.market ?? null,
     clicks: q.clicks, impressions: q.impressions, position: q.pos_sum / q.impressions, pages: q.pages,
     mainShare: q.top.impressions / q.impressions,
+    hub: q.pages >= s.broad.minPages ? hubFor(q) : null,
+    examples: [...q.rows].sort((a, b) => b.impressions - a.impressions).slice(0, 3).map((r) => r.url),
     brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),
   }));
   return { to, from, queries, sites };
@@ -202,8 +249,7 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     [JSON.stringify(meta)],
   );
   const count = (t) => findings.filter((f) => f.type === t).length;
-  const broad = queries.filter((q) => !q.brand && q.impressions >= s.minImpressions && isBroad(q, s)).length;
-  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad });
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad') });
   return { week: thisWeek, findings };
 }
 

@@ -153,7 +153,7 @@ export async function findings(db) {
     value: r.value_clicks,
     siteId: r.site_id,
     site: r.label || siteName(r.property),
-    page: r.url,
+    page: r.url ?? JSON.parse(r.evidence ?? '{}').hub_url ?? null,
     query: r.query,
     evidence: JSON.parse(r.evidence ?? '{}'),
   }));
@@ -192,6 +192,6 @@ export async function findingContext(db, id) {
   }
   return {
     id: f.id, type: f.type, value: f.value_clicks, site: f.label || siteName(f.property),
-    page: f.url, market: f.market, query: f.query, evidence, related,
+    page: f.url ?? evidence.hub_url ?? null, market: f.market, query: f.query, evidence, related,
   };
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -120,10 +120,47 @@ test('the nightly run analyses once per week', { skip }, async () => {
   assert.ok(await maybeAnalyze(db, '2026-11-30'));             // Monday: new week
 });
 
-test('broad queries spread over many pages are not page actions', () => {
+test('broad queries become a finding for the common parent page, not for a city page', () => {
   // "golf range": 19 city pages, the main one has 20 % of the impressions.
-  assert.equal(findOpportunities([q({ pages: 19, mainShare: 0.2 })], curves).length, 0);
+  const hub = { url: 'https://r.example/driving-ranges/', pageId: 9, shown: false };
+  const [f] = findOpportunities([q({ pages: 19, mainShare: 0.2, page_id: 3, hub, examples: ['https://r.example/driving-ranges/los-angeles-ca/'] })], curves);
+  assert.equal(f.type, 'broad');
+  assert.equal(f.page_id, 9);
+  assert.equal(f.evidence.hub_url, 'https://r.example/driving-ranges/');
+  assert.equal(f.evidence.hub_exists, true);
+  // No parent found: nothing to recommend.
+  assert.equal(findOpportunities([q({ pages: 19, mainShare: 0.2, hub: null })], curves).length, 0);
   // Few pages, or one clear main page: still a finding.
   assert.equal(findOpportunities([q({ pages: 3, mainShare: 0.3 })], curves).length, 1);
   assert.equal(findOpportunities([q({ pages: 6, mainShare: 0.8 })], curves).length, 1);
+});
+
+test('common parent of page addresses', () => {
+  assert.equal(commonParent(['https://r.example/driving-ranges/los-angeles-ca/', 'https://r.example/driving-ranges/phoenix-az/', 'https://r.example/driving-ranges/los-angeles-ca/with-lights/']),
+    'https://r.example/driving-ranges/');
+  assert.equal(commonParent(['https://r.example/driving-ranges/', 'https://r.example/driving-ranges/phoenix-az/']), 'https://r.example/driving-ranges/');
+  assert.equal(commonParent(['https://r.example/a/x', 'https://r.example/b/y']), 'https://r.example/');
+  assert.equal(commonParent(['https://a.example/x/', 'https://b.example/x/']), null);
+});
+
+test('on the database: a broad query is aimed at the existing parent page', { skip }, async () => {
+  const db = memoryD1();
+  for (const s of await loadMigrations()) db.raw.exec(s);
+  db.raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:r.example')");
+  const cities = ['los-angeles-ca', 'phoenix-az', 'austin-tx', 'denver-co'];
+  db.raw.exec("INSERT INTO pages (id, site_id, url) VALUES (100, 1, 'https://r.example/driving-ranges/')");
+  cities.forEach((c, i) => db.raw.prepare('INSERT INTO pages (id, site_id, url) VALUES (?, 1, ?)').run(i + 1, `https://r.example/driving-ranges/${c}/`));
+  db.raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'golf range')");
+  const ins = db.raw.prepare("INSERT INTO query_page_day VALUES (1, ?, ?, 1, '', '', 0, ?, ?)");
+  for (let d = 0; d < 28; d++) {
+    const date = new Date(Date.parse('2026-11-25T00:00:00Z') - d * 86_400_000).toISOString().slice(0, 10);
+    cities.forEach((c, i) => ins.run(date, i + 1, 2, 2 * 12));       // equal share, position 12
+    db.raw.prepare('INSERT INTO site_daily VALUES (1, ?, 0, 1, 1, 1)').run(date);
+  }
+  const { findings } = await runAnalysis(db, { week: '2026-W48' });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].type, 'broad');
+  assert.equal(findings[0].page_id, 100);
+  assert.equal(findings[0].evidence.hub_url, 'https://r.example/driving-ranges/');
+  assert.equal(findings[0].evidence.pages, 4);
 });
