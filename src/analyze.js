@@ -192,8 +192,9 @@ export function broaderParent(url, query) {
 }
 
 // Choose the overview page for a query spread over many pages:
-//   1. the deepest folder whose name matches the query and that holds at
-//      least 30 % of the impressions ("driving range" -> /driving-ranges/),
+//   1. among folders whose name matches the query and that hold at least
+//      40 % of the impressions, the one with most ("driving range" ->
+//      /driving-ranges/); a loose name match on a small folder is not enough,
 //   2. otherwise the deepest folder holding at least 70 % of them,
 //   3. never the home page: that is not something to act on.
 export function chooseHub(rows, query) {
@@ -215,7 +216,9 @@ export function chooseHub(rows, query) {
   }
   if (!total) return null;
   const folders = [...byFolder.values()].sort((a, b) => b.depth - a.depth || b.impressions - a.impressions);
-  const named = folders.find((f) => f.impressions / total >= 0.3 && segmentCovered(f.segment, query));
+  const named = folders
+    .filter((f) => f.impressions / total >= 0.4 && segmentCovered(f.segment, query))
+    .sort((a, b) => b.impressions - a.impressions || b.depth - a.depth)[0];
   if (named) return named.url;
   const dominant = folders.find((f) => f.impressions / total >= 0.7);
   return dominant ? dominant.url : null;
