@@ -5,7 +5,8 @@ import { generateKeyPairSync, createSign } from 'node:crypto';
 import { verifyAccess, _resetKeyCache } from '../dashboard/lib/auth.js';
 import { overview, table, periods, siteName, TABLE_LIMIT } from '../dashboard/lib/queries.js';
 import { parseDays, parseTableParams } from '../dashboard/lib/params.js';
-import { onRequest as middleware } from '../dashboard/functions/api/_middleware.js';
+import worker, { handleApi } from '../dashboard/src/worker.js';
+import { buildConfig } from '../dashboard/scripts/write-config.mjs';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -171,16 +172,55 @@ test('missing or odd settings fail closed', async () => {
   assert.equal(await verifyAccess(req(t), { ACCESS_TEAM_DOMAIN: 'evil.example.com', ACCESS_AUD: AUD }, { fetchImpl: certs }), null);
 });
 
-test('API middleware: refuses writes and unauthenticated reads without touching the database', async () => {
+test('API: refuses writes and unauthenticated reads without touching the database', async () => {
   let touched = false;
-  const ctx = (method) => ({
-    request: new Request('https://seo-cockpit.pages.dev/api/overview', { method }),
-    env: { ...env, DB: {} },
-    next: async () => { touched = true; return new Response('{}'); },
-  });
-  assert.equal((await middleware(ctx('POST'))).status, 405);
-  const r = await middleware(ctx('GET'));
+  const db = { prepare() { touched = true; throw new Error('should not be called'); } };
+  const post = await handleApi(new Request('https://x/api/overview', { method: 'POST' }), { ...env, DB: db }, { fetchImpl: certs });
+  assert.equal(post.status, 405);
+  const r = await handleApi(new Request('https://x/api/overview'), { ...env, DB: db }, { fetchImpl: certs });
   assert.equal(r.status, 401);
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal(touched, false);
+});
+
+test('API: a logged-in request gets data; unknown paths 404; database errors stay generic', { skip }, async () => {
+  _resetKeyCache();
+  const db = await seeded();
+  const ok = await handleApi(req(token({})), { ...env, DB: db }, { fetchImpl: certs });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).through, '2026-11-24');
+
+  const t = new Request('https://x/api/table?kind=queries&q=golf', { headers: { 'cf-access-jwt-assertion': token({}) } });
+  const tr = await handleApi(t, { ...env, DB: db }, { fetchImpl: certs });
+  assert.equal((await tr.json()).rows[0].text, 'golf stockholm');
+
+  const nf = new Request('https://x/api/secret', { headers: { 'cf-access-jwt-assertion': token({}) } });
+  assert.equal((await handleApi(nf, { ...env, DB: db }, { fetchImpl: certs })).status, 404);
+
+  const broken = { prepare() { throw new Error('SELECT secret FROM ... golf.example'); } };
+  const err = await handleApi(req(token({})), { ...env, DB: broken }, { fetchImpl: certs });
+  assert.equal(err.status, 500);
+  assert.doesNotMatch(await err.text(), /golf|secret|SELECT/);
+});
+
+test('Worker: non-API paths go to the static files', async () => {
+  let served = null;
+  const env2 = { ASSETS: { fetch: async (r) => { served = new URL(r.url).pathname; return new Response('x'); } } };
+  await worker.fetch(new Request('https://x/app.js'), env2);
+  assert.equal(served, '/app.js');
+});
+
+test('build config: ids come from build variables, never from the repo', () => {
+  const id = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+  const full = buildConfig({ D1_DATABASE_ID: id, ACCESS_TEAM_DOMAIN: 'stefan.cloudflareaccess.com', ACCESS_AUD: 'abc' });
+  assert.equal(full.config.d1_databases[0].database_id, id);
+  assert.equal(full.config.d1_databases[0].binding, 'DB');
+  assert.deepEqual(full.config.vars, { ACCESS_TEAM_DOMAIN: 'stefan.cloudflareaccess.com', ACCESS_AUD: 'abc' });
+  assert.equal(full.notes.length, 0);
+  assert.deepEqual(full.config.assets.run_worker_first, ['/api/*']);
+
+  const empty = buildConfig({ D1_DATABASE_ID: 'nope', ACCESS_TEAM_DOMAIN: 'evil.example.com' });
+  assert.equal(empty.config.d1_databases, undefined);
+  assert.deepEqual(empty.config.vars, {});
+  assert.equal(empty.notes.length, 2);
 });

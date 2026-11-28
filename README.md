@@ -39,8 +39,10 @@ Kör via **Actions → sync → Run workflow**. Schemat kör `sync` varje natt 0
 
 ## Dashboard
 
-`dashboard/` är en Cloudflare Pages-sajt: statiska filer i `public/` och ett
-läs-API i `functions/api/` som når D1 via bindningen `DB`, utan nyckel.
+`dashboard/` är en Cloudflare Worker med statiska filer: gränssnittet i `public/`
+och ett läs-API i `src/worker.js` som når D1 via bindningen `DB`, utan nyckel.
+Konfigurationen (`wrangler.json`) skapas vid bygget av `scripts/write-config.mjs`
+från byggvariabler hos Cloudflare, så databasens id aldrig hamnar i repot.
 
 - Hela sajten ligger bakom Cloudflare Access, och API:et kontrollerar dessutom
   själv Access-token (signatur, mottagare, utfärdare, giltighetstid). Saknas
