@@ -37,6 +37,20 @@ Kör via **Actions → sync → Run workflow**. Schemat kör `sync` varje natt 0
 - Körningen stannar innan D1:s gratisgräns (100 000 skrivna rader per dygn).
   Budgeten är 80 000 och mäts med D1:s egna siffror i `d1_usage`.
 
+## Dashboard
+
+`dashboard/` är en Cloudflare Pages-sajt: statiska filer i `public/` och ett
+läs-API i `functions/api/` som når D1 via bindningen `DB`, utan nyckel.
+
+- Hela sajten ligger bakom Cloudflare Access, och API:et kontrollerar dessutom
+  själv Access-token (signatur, mottagare, utfärdare, giltighetstid). Saknas
+  något svarar det 401 och rör inte databasen.
+- API:et tar bara emot GET och kör bara SELECT. Parametrar tolkas strikt och
+  når SQL endast som bundna värden.
+- Dashboarden läser dagssummor (`site_daily`), inte rådata.
+
+Uppsättning steg för steg: [docs/dashboard-setup.md](docs/dashboard-setup.md).
+
 ## Secrets
 
 | Namn | Innehåll |

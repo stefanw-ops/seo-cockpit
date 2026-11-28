@@ -271,3 +271,21 @@ test('the one-time reset unmarks days collected before the dimension change', { 
   for (const s of await loadMigrations()) await db.query(s);
   assert.deepEqual(db.raw.prepare('SELECT date FROM site_days').all().map((r) => r.date), ['2026-11-21']);
 });
+
+test('site_daily: written with each day and back-filled once for older days', { skip }, async () => {
+  const { backfillSiteDaily } = await import('../src/sync.js');
+  const db = await freshDb();
+  await db.query("INSERT INTO sites (property) VALUES ('sc-domain:x.example')");
+  const day = await fetchDay(fakeGsc(), 'p', '2026-11-20');
+  await storeDay(db, 1, '2026-11-20', day, 'now');
+  const row = db.raw.prepare("SELECT clicks, impressions, pages FROM site_daily WHERE date = '2026-11-20'").get();
+  assert.deepEqual({ ...row }, { clicks: 63, impressions: 630, pages: 3 });
+
+  // An older day stored before site_daily existed is filled once.
+  db.raw.exec("INSERT INTO page_day VALUES (1, '2026-11-01', 1, '', '', 5, 50, 100)");
+  await backfillSiteDaily(db);
+  assert.equal(db.raw.prepare("SELECT clicks FROM site_daily WHERE date = '2026-11-01'").get().clicks, 5);
+  db.raw.exec("INSERT INTO page_day VALUES (1, '2026-11-02', 1, '', '', 7, 70, 100)");
+  await backfillSiteDaily(db);   // flag set: no second scan
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM site_daily WHERE date = '2026-11-02'").get().n, 0);
+});

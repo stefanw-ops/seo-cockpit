@@ -123,6 +123,16 @@ export async function storeDay(db, siteId, date, day, nowIso) {
     );
   }
 
+  // Daily site totals for the dashboard, from the page level (true totals).
+  await db.query(
+    `INSERT INTO site_daily (site_id, date, clicks, impressions, pos_sum, pages)
+     SELECT ?, ?, COALESCE(SUM(clicks), 0), COALESCE(SUM(impressions), 0), COALESCE(SUM(pos_sum), 0), COUNT(*)
+     FROM page_day WHERE site_id = ? AND date = ?
+     ON CONFLICT (site_id, date) DO UPDATE SET clicks = excluded.clicks, impressions = excluded.impressions,
+       pos_sum = excluded.pos_sum, pages = excluded.pages`,
+    [siteId, date, siteId, date],
+  );
+
   // Marked complete last: an interrupted day has no row here and is redone.
   await db.query(
     `INSERT INTO site_days (site_id, date, page_rows, query_rows, synced_at) VALUES (?, ?, ?, ?, ?)

@@ -1,0 +1,123 @@
+// Read-only queries for the dashboard. `db` is the D1 binding (env.DB).
+// The API never writes: every statement here is a SELECT.
+
+const DAY = 86_400_000;
+const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+
+export const siteName = (property) => property.replace(/^sc-domain:/, '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+
+const ctr = (clicks, impressions) => (impressions ? clicks / impressions : null);
+const pos = (posSum, impressions) => (impressions ? posSum / impressions : null);
+
+export function periods(through, days) {
+  const curFrom = addDays(through, -(days - 1));
+  const prevTo = addDays(curFrom, -1);
+  const prevFrom = addDays(prevTo, -(days - 1));
+  return { curFrom, through, prevFrom, prevTo };
+}
+
+export async function overview(db, days = 28) {
+  const through = (await db.prepare('SELECT MAX(date) AS d FROM site_daily').first())?.d ?? null;
+  const lastSyncRow = await db.prepare("SELECT value FROM meta WHERE key = 'last_sync'").first();
+  const lastSync = lastSyncRow ? JSON.parse(lastSyncRow.value) : null;
+  if (!through) return { through: null, lastSync, days, totals: null, sites: [] };
+
+  const p = periods(through, days);
+
+  const totalsSql = `SELECT COALESCE(SUM(clicks),0) AS clicks, COALESCE(SUM(impressions),0) AS impressions,
+    COALESCE(SUM(pos_sum),0) AS pos_sum FROM site_daily WHERE date BETWEEN ? AND ?`;
+  const cur = await db.prepare(totalsSql).bind(p.curFrom, p.through).first();
+  const prev = await db.prepare(totalsSql).bind(p.prevFrom, p.prevTo).first();
+
+  const { results: siteRows } = await db.prepare(
+    `SELECT s.id, s.label, s.property,
+       COALESCE(SUM(CASE WHEN d.date >= ? THEN d.clicks END), 0) AS clicks,
+       COALESCE(SUM(CASE WHEN d.date >= ? THEN d.impressions END), 0) AS impressions,
+       COALESCE(SUM(CASE WHEN d.date >= ? THEN d.pos_sum END), 0) AS pos_sum,
+       COALESCE(SUM(CASE WHEN d.date < ? THEN d.clicks END), 0) AS prev_clicks,
+       COALESCE(SUM(CASE WHEN d.date < ? THEN d.impressions END), 0) AS prev_impressions
+     FROM sites s LEFT JOIN site_daily d ON d.site_id = s.id AND d.date BETWEEN ? AND ?
+     WHERE s.active = 1 GROUP BY s.id`,
+  ).bind(p.curFrom, p.curFrom, p.curFrom, p.curFrom, p.curFrom, p.prevFrom, p.through).all();
+
+  const { results: daily } = await db.prepare(
+    'SELECT site_id, date, clicks, impressions FROM site_daily WHERE date BETWEEN ? AND ?',
+  ).bind(p.curFrom, p.through).all();
+
+  const dates = [];
+  for (let d = p.curFrom; d <= p.through; d = addDays(d, 1)) dates.push(d);
+  const series = new Map();
+  for (const r of daily) {
+    if (!series.has(r.site_id)) series.set(r.site_id, new Map());
+    series.get(r.site_id).set(r.date, r);
+  }
+
+  const sites = siteRows.map((r) => {
+    const s = series.get(r.id) ?? new Map();
+    return {
+      id: r.id,
+      name: r.label || siteName(r.property),
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: ctr(r.clicks, r.impressions),
+      position: pos(r.pos_sum, r.impressions),
+      prevClicks: r.prev_clicks,
+      prevImpressions: r.prev_impressions,
+      daily: dates.map((d) => s.get(d)?.clicks ?? 0),
+      dailyImpressions: dates.map((d) => s.get(d)?.impressions ?? 0),
+    };
+  }).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+
+  const summarise = (t) => ({
+    clicks: t.clicks, impressions: t.impressions,
+    ctr: ctr(t.clicks, t.impressions), position: pos(t.pos_sum, t.impressions),
+  });
+
+  return { through, lastSync, days, period: p, totals: { current: summarise(cur), previous: summarise(prev) }, sites };
+}
+
+export const TABLE_LIMIT = 500;
+
+// Pages or queries for one site or all sites, optionally filtered by text.
+export async function table(db, { kind, site, q, days }) {
+  const through = (await db.prepare('SELECT MAX(date) AS d FROM site_daily').first())?.d;
+  if (!through) return { through: null, rows: [], truncated: false };
+  const p = periods(through, days);
+
+  const { results: active } = await db.prepare('SELECT id, label, property FROM sites WHERE active = 1').all();
+  const names = new Map(active.map((s) => [s.id, s.label || siteName(s.property)]));
+  const ids = site ? active.filter((s) => s.id === site).map((s) => s.id) : active.map((s) => s.id);
+  if (!ids.length) return { through, rows: [], truncated: false };
+
+  // site_id IN (...) plus the date range lets SQLite use the primary key
+  // (site_id, date, ...) for each site instead of scanning the whole table.
+  const inList = ids.map(() => '?').join(',');
+  const filter = q ? 'AND instr(lower(t.text), lower(?)) > 0' : '';
+  const sql = kind === 'queries'
+    ? `SELECT d.site_id, t.query AS text, SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions,
+         SUM(d.pos_sum) AS pos_sum, COUNT(DISTINCT d.page_id) AS pages
+       FROM query_page_day d JOIN queries t ON t.id = d.query_id
+       WHERE d.site_id IN (${inList}) AND d.date BETWEEN ? AND ? ${filter.replace('t.text', 't.query')}
+       GROUP BY d.site_id, d.query_id`
+    : `SELECT d.site_id, t.url AS text, SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions,
+         SUM(d.pos_sum) AS pos_sum
+       FROM page_day d JOIN pages t ON t.id = d.page_id
+       WHERE d.site_id IN (${inList}) AND d.date BETWEEN ? AND ? ${filter.replace('t.text', 't.url')}
+       GROUP BY d.site_id, d.page_id`;
+  const params = [...ids, p.curFrom, p.through, ...(q ? [q] : [])];
+  const { results } = await db.prepare(
+    `${sql} ORDER BY clicks DESC, impressions DESC LIMIT ${TABLE_LIMIT + 1}`,
+  ).bind(...params).all();
+
+  const rows = results.slice(0, TABLE_LIMIT).map((r) => ({
+    site: names.get(r.site_id),
+    siteId: r.site_id,
+    text: r.text,
+    clicks: r.clicks,
+    impressions: r.impressions,
+    ctr: ctr(r.clicks, r.impressions),
+    position: pos(r.pos_sum, r.impressions),
+    ...(kind === 'queries' ? { pages: r.pages } : {}),
+  }));
+  return { through, period: p, rows, truncated: results.length > TABLE_LIMIT };
+}

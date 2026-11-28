@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SEO-cockpit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">SEO-cockpit</div>
+    <nav class="nav" aria-label="Huvudmeny">
+      <a href="#" class="nav-item is-active" aria-current="page">Översikt</a>
+      <span class="nav-item is-soon" title="Kommer i fas 3">Åtgärder</span>
+      <a href="#utforska" class="nav-item">Utforska</a>
+      <span class="nav-item is-soon" title="Kommer i fas 4">Uppföljning</span>
+    </nav>
+    <div class="meta">
+      <label class="period">
+        <span class="sr-only">Period</span>
+        <select id="days">
+          <option value="7">Senaste 7 dagarna</option>
+          <option value="28" selected>Senaste 28 dagarna</option>
+          <option value="90">Senaste 90 dagarna</option>
+        </select>
+      </label>
+      <span id="through" class="muted"></span>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <section class="kpis" id="kpis" aria-label="Nyckeltal">
+    <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
+    <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
+  </section>
+
+  <section class="block" aria-labelledby="sites-h">
+    <div class="block-head">
+      <h2 id="sites-h">Sajter</h2>
+      <span class="muted small">Klick under perioden. Klicka på en sajt för att se dess sidor.</span>
+    </div>
+    <div class="sites" id="sites"></div>
+  </section>
+
+  <section class="block" id="utforska" aria-labelledby="table-h">
+    <div class="block-head">
+      <h2 id="table-h">Utforska</h2>
+      <span id="table-note" class="muted small"></span>
+    </div>
+
+    <div class="controls">
+      <div class="tabs" role="tablist" aria-label="Nivå">
+        <button type="button" role="tab" class="tab is-active" aria-selected="true" data-kind="pages">Sidor</button>
+        <button type="button" role="tab" class="tab" aria-selected="false" data-kind="queries">Sökfrågor</button>
+      </div>
+      <label class="field">
+        <span class="field-label">Sajt</span>
+        <select id="site"><option value="">Alla sajter</option></select>
+      </label>
+      <label class="field field-grow">
+        <span class="field-label">Sök</span>
+        <input id="q" type="search" placeholder="Del av adress eller sökfråga" autocomplete="off" maxlength="100">
+      </label>
+    </div>
+
+    <div class="table-box">
+      <table class="data">
+        <thead><tr id="thead"></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <p id="table-foot" class="muted small"></p>
+  </section>
+
+  <footer class="foot muted small">
+    Siffrorna kommer från Search Console och är slutgiltiga. Sökfrågenivån saknar sökfrågor som Google
+    anonymiserar, så dess summor är lägre än sidnivåns.
+  </footer>
+</div>
+</body>
+</html>

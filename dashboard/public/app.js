@@ -1,0 +1,245 @@
+// SEO-cockpit dashboard. Plain JavaScript, no dependencies.
+// Everything from the API is written with textContent: queries and URLs come
+// from Google and are never treated as HTML.
+
+const nf = new Intl.NumberFormat('sv-SE');
+const pf = new Intl.NumberFormat('sv-SE', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const df = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const COLORS = { up: 'var(--up)', down: 'var(--down)', flat: 'var(--flat)' };
+
+const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [] };
+
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'style') n.style.cssText = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const c of children) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+
+async function api(path) {
+  const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Fel ${res.status}`);
+  return body;
+}
+
+const fmtDate = (d) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '–');
+const fmtPos = (v) => (v == null ? '–' : df.format(v));
+const fmtCtr = (v) => (v == null ? '–' : pf.format(v));
+
+// Change vs previous period. For position, lower is better.
+function change(cur, prev, { lowerIsBetter = false, asPoints = false } = {}) {
+  if (cur == null || prev == null) return { text: 'ingen jämförelse', color: COLORS.flat };
+  if (asPoints) {
+    const diff = cur - prev;
+    if (Math.abs(diff) < 0.05) return { text: 'oförändrad mot föregående period', color: COLORS.flat };
+    const better = lowerIsBetter ? diff < 0 : diff > 0;
+    return { text: `${diff > 0 ? '+' : '−'}${df.format(Math.abs(diff))} mot föregående period`, color: better ? COLORS.up : COLORS.down };
+  }
+  if (prev === 0) return cur === 0 ? { text: 'ingen trafik under perioden', color: COLORS.flat } : { text: 'ny mot föregående period', color: COLORS.up };
+  const pct = (cur - prev) / prev;
+  if (Math.abs(pct) < 0.005) return { text: 'oförändrat mot föregående period', color: COLORS.flat };
+  return { text: `${pct > 0 ? '+' : '−'}${Math.round(Math.abs(pct) * 100)} % mot föregående period`, color: pct > 0 ? COLORS.up : COLORS.down };
+}
+
+function ctrChange(cur, prev) {
+  if (cur == null || prev == null) return { text: 'ingen jämförelse', color: COLORS.flat };
+  const diff = (cur - prev) * 100;
+  if (Math.abs(diff) < 0.05) return { text: 'oförändrad mot föregående period', color: COLORS.flat };
+  return { text: `${diff > 0 ? '+' : '−'}${df.format(Math.abs(diff))} procentenheter`, color: diff > 0 ? COLORS.up : COLORS.down };
+}
+
+function sparkline(values, color) {
+  const w = 96; const h = 34; const max = Math.max(1, ...values);
+  const step = values.length > 1 ? (w - 4) / (values.length - 1) : 0;
+  const pts = values.map((v, i) => `${(2 + i * step).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`).join(' ');
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS(ns, 'polyline');
+  line.setAttribute('points', pts); line.setAttribute('fill', 'none'); line.setAttribute('stroke', color);
+  line.setAttribute('stroke-width', '2'); line.setAttribute('stroke-linecap', 'round'); line.setAttribute('stroke-linejoin', 'round');
+  svg.append(line);
+  return svg;
+}
+
+function showNotice(text) {
+  const n = $('notice');
+  if (!text) { n.hidden = true; n.textContent = ''; return; }
+  n.hidden = false; n.textContent = text;
+}
+
+function renderMeta(o) {
+  const parts = [];
+  if (o.through) parts.push(`Data t.o.m. ${fmtDate(o.through)}`);
+  if (o.lastSync?.finished_at) {
+    const t = new Date(o.lastSync.finished_at);
+    parts.push(`senaste synk ${t.toLocaleString('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+  }
+  $('through').textContent = parts.join(' · ');
+
+  // Alarm from the plan: warn when the nightly sync is more than two days old.
+  const age = o.lastSync?.finished_at ? Date.now() - Date.parse(o.lastSync.finished_at) : Infinity;
+  if (age > 2 * 86_400_000) {
+    showNotice('Senaste synken är mer än två dygn gammal. GitHub kan ha stängt av det schemalagda jobbet: öppna Actions i repot och kör sync manuellt.');
+  } else if (o.lastSync?.errors > 0) {
+    showNotice(`Senaste synken hade ${o.lastSync.errors} fel. Detaljerna finns i sync_log i databasen, och dagarna hämtas igen nästa natt.`);
+  } else showNotice('');
+}
+
+function renderKpis(o) {
+  const box = $('kpis'); box.replaceChildren();
+  if (!o.totals) { box.append(el('div', { class: 'empty' }, 'Ingen data ännu.')); return; }
+  const c = o.totals.current; const p = o.totals.previous;
+  const items = [
+    ['Klick', nf.format(c.clicks), change(c.clicks, p.clicks)],
+    ['Visningar', nf.format(c.impressions), change(c.impressions, p.impressions)],
+    ['CTR', fmtCtr(c.ctr), ctrChange(c.ctr, p.ctr)],
+    ['Snittposition', fmtPos(c.position), change(c.position, p.position, { lowerIsBetter: true, asPoints: true })],
+  ];
+  for (const [label, value, ch] of items) {
+    box.append(el('div', { class: 'kpi' },
+      el('div', { class: 'kpi-label' }, label),
+      el('div', { class: 'kpi-value num' }, value),
+      el('div', { class: 'kpi-note', style: `color:${ch.color}` }, ch.text)));
+  }
+}
+
+function renderSites(o) {
+  const box = $('sites'); box.replaceChildren();
+  const select = $('site');
+  const keep = select.value;
+  select.replaceChildren(el('option', { value: '' }, 'Alla sajter'));
+  for (const s of o.sites) select.append(el('option', { value: String(s.id) }, s.name));
+  select.value = keep;
+
+  if (!o.sites.length) { box.append(el('div', { class: 'empty' }, 'Inga sajter ännu.')); return; }
+  for (const s of o.sites) {
+    const ch = change(s.clicks, s.prevClicks);
+    const hasClicks = s.daily.some((v) => v > 0);
+    const series = hasClicks ? s.daily : s.dailyImpressions;
+    box.append(el('button', {
+      type: 'button', class: 'site', 'aria-label': `Visa sidor för ${s.name}`,
+      onclick: () => { state.site = String(s.id); $('site').value = state.site; loadTable(); $('utforska').scrollIntoView({ behavior: 'smooth' }); },
+    },
+    el('div', { class: 'site-name' }, s.name),
+    el('div', { class: 'site-row' },
+      el('div', { class: 'site-clicks' },
+        el('span', { class: 'num' }, nf.format(s.clicks)),
+        el('span', { class: 'muted small' }, `klick · ${nf.format(s.impressions)} visningar`)),
+      sparkline(series, ch.color)),
+    el('div', { class: 'site-trend', style: `color:${ch.color}` }, ch.text)));
+  }
+}
+
+const COLUMNS = {
+  pages: [['site', 'Sajt'], ['text', 'Sida'], ['clicks', 'Klick', 'r'], ['impressions', 'Visningar', 'r'], ['ctr', 'CTR', 'r'], ['position', 'Position', 'r']],
+  queries: [['site', 'Sajt'], ['text', 'Sökfråga'], ['clicks', 'Klick', 'r'], ['impressions', 'Visningar', 'r'], ['ctr', 'CTR', 'r'], ['position', 'Position', 'r'], ['pages', 'Sidor', 'r']],
+};
+
+function renderTable() {
+  const cols = COLUMNS[state.kind];
+  const head = $('thead'); head.replaceChildren();
+  for (const [key, label, cls] of cols) {
+    const active = state.sort === key;
+    const arrow = active ? (state.dir < 0 ? ' ↓' : ' ↑') : '';
+    head.append(el('th', { class: [cls, key === 'site' ? 'col-site' : ''].filter(Boolean).join(' '), 'aria-sort': active ? (state.dir < 0 ? 'descending' : 'ascending') : 'none' },
+      el('button', { type: 'button', onclick: () => sortBy(key) }, label + arrow)));
+  }
+  const rows = [...state.rows].sort((a, b) => {
+    const x = a[state.sort]; const y = b[state.sort];
+    if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === 'string' ? x.localeCompare(y, 'sv') : x - y) * state.dir;
+  });
+  const body = $('tbody'); body.replaceChildren();
+  if (!rows.length) {
+    body.append(el('tr', {}, el('td', { colspan: String(cols.length), class: 'empty' }, state.q ? 'Inga träffar.' : 'Ingen data för perioden.')));
+    return;
+  }
+  for (const r of rows) {
+    const shown = state.kind === 'pages' ? pathOf(r.text) : r.text;
+    body.append(el('tr', {},
+      el('td', { class: 'site-cell col-site' }, r.site ?? ''),
+      el('td', { class: 'text', title: r.text },
+        el('div', {}, shown),
+        el('div', { class: 'sub muted small' }, r.site ?? '')),
+      el('td', { class: 'r' }, nf.format(r.clicks)),
+      el('td', { class: 'r' }, nf.format(r.impressions)),
+      el('td', { class: 'r' }, fmtCtr(r.ctr)),
+      el('td', { class: 'r' }, fmtPos(r.position)),
+      ...(state.kind === 'queries' ? [el('td', { class: 'r' }, nf.format(r.pages))] : [])));
+  }
+}
+
+// Pages are shown as their path; the full address is in the title.
+function pathOf(url) {
+  try { const u = new URL(url); return (u.pathname + u.search + u.hash) || '/'; } catch { return url; }
+}
+
+function sortBy(key) {
+  if (state.sort === key) state.dir *= -1;
+  else { state.sort = key; state.dir = key === 'position' || key === 'text' || key === 'site' ? 1 : -1; }
+  renderTable();
+}
+
+let tableSeq = 0;
+async function loadTable() {
+  const seq = ++tableSeq;
+  const params = new URLSearchParams({ kind: state.kind, days: String(state.days) });
+  if (state.site) params.set('site', state.site);
+  if (state.q) params.set('q', state.q);
+  $('table-foot').textContent = 'Hämtar…';
+  try {
+    const t = await api(`/api/table?${params}`);
+    if (seq !== tableSeq) return;
+    state.rows = t.rows;
+    renderTable();
+    $('table-note').textContent = state.kind === 'queries' ? 'Sökfrågor som Google anonymiserar saknas.' : '';
+    $('table-foot').textContent = t.truncated
+      ? `Visar de ${nf.format(t.rows.length)} med flest klick. Sök eller välj en sajt för att se fler.`
+      : `${nf.format(t.rows.length)} rader.`;
+  } catch (e) {
+    if (seq !== tableSeq) return;
+    state.rows = []; renderTable();
+    $('table-foot').textContent = e.message;
+  }
+}
+
+async function loadOverview() {
+  try {
+    const o = await api(`/api/overview?days=${state.days}`);
+    renderMeta(o); renderKpis(o); renderSites(o);
+  } catch (e) {
+    showNotice(e.message === 'Inte inloggad'
+      ? 'Du är inte inloggad. Ladda om sidan för att logga in.'
+      : `Kunde inte hämta data: ${e.message}`);
+    $('kpis').replaceChildren();
+  }
+}
+
+function init() {
+  $('days').addEventListener('change', (e) => { state.days = Number(e.target.value); loadOverview(); loadTable(); });
+  $('site').addEventListener('change', (e) => { state.site = e.target.value; loadTable(); });
+  let timer;
+  $('q').addEventListener('input', (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { state.q = e.target.value.trim(); loadTable(); }, 300);
+  });
+  for (const tab of document.querySelectorAll('.tab')) {
+    tab.addEventListener('click', () => {
+      for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('is-active', t === tab); t.setAttribute('aria-selected', String(t === tab)); }
+      state.kind = tab.dataset.kind; state.sort = 'clicks'; state.dir = -1; loadTable();
+    });
+  }
+  loadOverview();
+  loadTable();
+}
+
+init();

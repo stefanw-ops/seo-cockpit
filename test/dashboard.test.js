@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, createSign } from 'node:crypto';
+
+import { verifyAccess, _resetKeyCache } from '../dashboard/lib/auth.js';
+import { overview, table, periods, siteName, TABLE_LIMIT } from '../dashboard/lib/queries.js';
+import { parseDays, parseTableParams } from '../dashboard/lib/params.js';
+import { onRequest as middleware } from '../dashboard/functions/api/_middleware.js';
+import { loadMigrations } from '../src/migrate.js';
+
+let sqlite;
+try { sqlite = await import('node:sqlite'); } catch { sqlite = null; }
+const skip = !sqlite;
+
+// --- a D1 binding look-alike over node:sqlite ------------------------------
+function d1Binding(raw) {
+  return {
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...a) { args = a; return stmt; },
+        async all() { return { results: raw.prepare(sql).all(...args) }; },
+        async first() { return raw.prepare(sql).get(...args) ?? null; },
+      };
+      return stmt;
+    },
+  };
+}
+
+async function seeded() {
+  const raw = new sqlite.DatabaseSync(':memory:');
+  for (const s of await loadMigrations()) raw.exec(s);
+  raw.exec(`INSERT INTO sites (id, property) VALUES (1, 'sc-domain:golf.example'), (2, 'sc-domain:hund.example'), (3, 'sc-domain:tyst.example')`);
+  raw.exec(`INSERT INTO pages (id, site_id, url) VALUES (1, 1, 'https://golf.example/a'), (2, 1, 'https://golf.example/b<script>'), (3, 2, 'https://hund.example/x')`);
+  raw.exec(`INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'golf stockholm'), (2, 2, 'hund')`);
+  const ins = raw.prepare('INSERT INTO page_day VALUES (?, ?, ?, \'\', \'\', ?, ?, ?)');
+  const qins = raw.prepare('INSERT INTO query_page_day VALUES (?, ?, ?, ?, \'\', \'\', ?, ?, ?)');
+  const daily = raw.prepare('INSERT INTO site_daily VALUES (?, ?, ?, ?, ?, ?)');
+  // 56 days up to 2026-11-24: site 1 doubles in the current 28 days.
+  for (let i = 0; i < 56; i++) {
+    const date = new Date(Date.parse('2026-11-24T00:00:00Z') - i * 86_400_000).toISOString().slice(0, 10);
+    const current = i < 28;
+    ins.run(1, date, 1, current ? 2 : 1, 20, 100);
+    ins.run(1, date, 2, 0, 5, 50);
+    ins.run(2, date, 3, 1, 10, 30);
+    qins.run(1, date, 1, 1, current ? 1 : 0, 8, 40);
+    qins.run(2, date, 3, 2, 1, 4, 12);
+    daily.run(1, date, current ? 2 : 1, 25, 150, 2);
+    daily.run(2, date, 1, 10, 30, 1);
+  }
+  raw.exec(`INSERT INTO meta (key, value) VALUES ('last_sync', '{"finished_at":"2026-11-27T04:20:00Z","days":2,"errors":0,"stopped":"done"}')`);
+  return d1Binding(raw);
+}
+
+test('periods: current and previous windows of equal length', () => {
+  assert.deepEqual(periods('2026-11-24', 28), { curFrom: '2026-10-28', through: '2026-11-24', prevFrom: '2026-09-30', prevTo: '2026-10-27' });
+});
+
+test('site names come from the property', () => {
+  assert.equal(siteName('sc-domain:paraply.example'), 'paraply.example');
+  assert.equal(siteName('https://a.example/'), 'a.example');
+});
+
+test('overview: totals, previous period, per-site series, last sync', { skip }, async () => {
+  const o = await overview(await seeded(), 28);
+  assert.equal(o.through, '2026-11-24');
+  assert.equal(o.totals.current.clicks, 28 * 2 + 28 * 1);
+  assert.equal(o.totals.previous.clicks, 28 * 1 + 28 * 1);
+  assert.equal(o.totals.current.impressions, 28 * 35);
+  assert.ok(Math.abs(o.totals.current.position - (28 * 180) / (28 * 35)) < 1e-9);
+  assert.equal(o.sites.length, 3);
+  const golf = o.sites.find((s) => s.name === 'golf.example');
+  assert.equal(golf.clicks, 56); assert.equal(golf.prevClicks, 28);
+  assert.equal(golf.daily.length, 28);
+  const quiet = o.sites.find((s) => s.name === 'tyst.example');
+  assert.equal(quiet.clicks, 0); assert.deepEqual(quiet.daily, Array(28).fill(0));
+  assert.equal(o.lastSync.stopped, 'done');
+});
+
+test('overview with an empty database', { skip }, async () => {
+  const raw = new sqlite.DatabaseSync(':memory:');
+  for (const s of await loadMigrations()) raw.exec(s);
+  const o = await overview(d1Binding(raw), 28);
+  assert.equal(o.through, null); assert.deepEqual(o.sites, []);
+});
+
+test('table: pages and queries, site filter, text search', { skip }, async () => {
+  const db = await seeded();
+  const pages = await table(db, { kind: 'pages', site: null, q: null, days: 28 });
+  assert.equal(pages.rows.length, 3);
+  assert.equal(pages.rows[0].text, 'https://golf.example/a');
+  assert.equal(pages.rows[0].clicks, 56);
+
+  const one = await table(db, { kind: 'pages', site: 2, q: null, days: 28 });
+  assert.deepEqual(one.rows.map((r) => r.text), ['https://hund.example/x']);
+
+  const found = await table(db, { kind: 'pages', site: null, q: 'SCRIPT', days: 28 });
+  assert.deepEqual(found.rows.map((r) => r.text), ['https://golf.example/b<script>']);
+
+  const queries = await table(db, { kind: 'queries', site: null, q: 'golf', days: 7 });
+  assert.equal(queries.rows.length, 1);
+  assert.equal(queries.rows[0].clicks, 7); assert.equal(queries.rows[0].pages, 1);
+
+  const none = await table(db, { kind: 'pages', site: 99, q: null, days: 28 });
+  assert.deepEqual(none.rows, []);
+});
+
+test('table caps the number of rows', { skip }, async () => {
+  const raw = new sqlite.DatabaseSync(':memory:');
+  for (const s of await loadMigrations()) raw.exec(s);
+  raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:x.example')");
+  raw.exec("INSERT INTO site_daily VALUES (1, '2026-11-24', 1, 1, 1, 1)");
+  const p = raw.prepare('INSERT INTO pages (id, site_id, url) VALUES (?, 1, ?)');
+  const d = raw.prepare("INSERT INTO page_day VALUES (1, '2026-11-24', ?, '', '', 1, 1, 1)");
+  for (let i = 1; i <= TABLE_LIMIT + 5; i++) { p.run(i, `https://x.example/${i}`); d.run(i); }
+  const t = await table(d1Binding(raw), { kind: 'pages', site: null, q: null, days: 28 });
+  assert.equal(t.rows.length, TABLE_LIMIT); assert.equal(t.truncated, true);
+});
+
+test('query string parameters are parsed strictly', () => {
+  assert.equal(parseDays('90'), 90); assert.equal(parseDays('365'), 28); assert.equal(parseDays("1; DROP"), 28);
+  const p = parseTableParams(new URLSearchParams('kind=evil&site=-3&q=' + 'x'.repeat(300) + '&days=7'));
+  assert.deepEqual({ ...p, q: p.q.length }, { kind: 'pages', site: null, q: 100, days: 7 });
+  assert.equal(parseTableParams(new URLSearchParams('kind=queries&site=4')).site, 4);
+});
+
+// --- Access token checks --------------------------------------------------------
+const TEAM = 'stefan.cloudflareaccess.com';
+const AUD = 'aud-123';
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256' };
+const certs = async (url) => {
+  assert.equal(url, `https://${TEAM}/cdn-cgi/access/certs`);
+  return { ok: true, json: async () => ({ keys: [jwk] }) };
+};
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+function token(claims, { kid = 'k1', key = privateKey } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const h = b64({ alg: 'RS256', kid, typ: 'JWT' });
+  const p = b64({ aud: [AUD], iss: `https://${TEAM}`, exp: now + 600, email: 'stefan@example.com', ...claims });
+  const sig = createSign('RSA-SHA256').update(`${h}.${p}`).sign(key).toString('base64url');
+  return `${h}.${p}.${sig}`;
+}
+const req = (t) => new Request('https://seo-cockpit.pages.dev/api/overview', { headers: t ? { 'cf-access-jwt-assertion': t } : {} });
+const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
+
+test('a valid Access token is accepted', async () => {
+  _resetKeyCache();
+  assert.equal(await verifyAccess(req(token({})), env, { fetchImpl: certs }), 'stefan@example.com');
+});
+
+test('every kind of bad token is refused', async () => {
+  _resetKeyCache();
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const o = { fetchImpl: certs };
+  assert.equal(await verifyAccess(req(null), env, o), null, 'no token');
+  assert.equal(await verifyAccess(req('a.b.c'), env, o), null, 'garbage');
+  assert.equal(await verifyAccess(req(token({}, { key: other })), env, o), null, 'wrong signature');
+  assert.equal(await verifyAccess(req(token({ aud: ['other'] })), env, o), null, 'wrong audience');
+  assert.equal(await verifyAccess(req(token({ iss: 'https://evil.cloudflareaccess.com' })), env, o), null, 'wrong issuer');
+  assert.equal(await verifyAccess(req(token({ exp: 1000 })), env, o), null, 'expired');
+  assert.equal(await verifyAccess(req(token({}, { kid: 'nope' })), env, o), null, 'unknown key');
+  const h = b64({ alg: 'none', kid: 'k1' }); const p = b64({ aud: [AUD], iss: `https://${TEAM}`, exp: 9e9 });
+  assert.equal(await verifyAccess(req(`${h}.${p}.`), env, o), null, 'alg none');
+});
+
+test('missing or odd settings fail closed', async () => {
+  _resetKeyCache();
+  const t = token({});
+  assert.equal(await verifyAccess(req(t), {}, { fetchImpl: certs }), null);
+  assert.equal(await verifyAccess(req(t), { ACCESS_TEAM_DOMAIN: 'evil.example.com', ACCESS_AUD: AUD }, { fetchImpl: certs }), null);
+});
+
+test('API middleware: refuses writes and unauthenticated reads without touching the database', async () => {
+  let touched = false;
+  const ctx = (method) => ({
+    request: new Request('https://seo-cockpit.pages.dev/api/overview', { method }),
+    env: { ...env, DB: {} },
+    next: async () => { touched = true; return new Response('{}'); },
+  });
+  assert.equal((await middleware(ctx('POST'))).status, 405);
+  const r = await middleware(ctx('GET'));
+  assert.equal(r.status, 401);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(touched, false);
+});

@@ -42,6 +42,21 @@ export async function daysWithData(gsc, property, todayStr) {
   return (res.rows ?? []).filter((r) => r.impressions > 0).map((r) => r.keys[0]).sort();
 }
 
+// site_daily arrived after the first collections: fill it once from page_day.
+// A meta flag keeps this a one-time read of the raw table.
+export async function backfillSiteDaily(db) {
+  const { rows } = await db.query("SELECT value FROM meta WHERE key = 'site_daily_filled'");
+  if (rows[0]) return;
+  await db.query(
+    `INSERT INTO site_daily (site_id, date, clicks, impressions, pos_sum, pages)
+     SELECT site_id, date, SUM(clicks), SUM(impressions), SUM(pos_sum), COUNT(*)
+     FROM page_day WHERE true GROUP BY site_id, date
+     ON CONFLICT (site_id, date) DO NOTHING`,
+  );
+  await db.query("INSERT INTO meta (key, value) VALUES ('site_daily_filled', '1') ON CONFLICT (key) DO NOTHING");
+  log('Dagssummor fyllda');
+}
+
 export async function planWork(db, gsc, sites, todayStr) {
   const recent = [];
   const history = [];
@@ -70,6 +85,7 @@ export async function runSync(db, gsc, opts = {}) {
   const deadline = Date.now() + (opts.maxMinutes ?? 150) * 60_000;
   const writeLog = opts.writeLog ?? (async () => {});
 
+  await backfillSiteDaily(db);
   const { rows: sites } = await db.query('SELECT id, property FROM sites WHERE active = 1 ORDER BY id');
   const work = await planWork(db, gsc, sites, todayStr);
   log('Plan klar', { sites: sites.length, days_missing: work.length });
@@ -115,6 +131,13 @@ export async function runSync(db, gsc, opts = {}) {
     totals.page_rows += day.pages.length;
     totals.query_rows += day.queries.length;
   }
+
+  await db.query(
+    `INSERT INTO meta (key, value) VALUES ('last_sync', ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    [JSON.stringify({ finished_at: new Date().toISOString(), days: totals.days, errors: totals.errors,
+      days_left: work.length - totals.days, stopped: stopReason })],
+  );
 
   log('Insamling klar', {
     ...totals,
