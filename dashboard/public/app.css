@@ -6,6 +6,7 @@
   --warn-bg: #FFF7ED; --warn-line: #FDBA74; --warn-ink: #7C2D12;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: Inter, system-ui, sans-serif; }
 a { color: var(--ink-2); text-decoration: none; } a:hover { color: var(--ink); }
 button, select, input { font-family: inherit; font-size: 14px; color: var(--ink); }
