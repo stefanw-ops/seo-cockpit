@@ -76,6 +76,9 @@ test('overview: totals, previous period, per-site series, last sync', { skip }, 
   const quiet = o.sites.find((s) => s.name === 'tyst.example');
   assert.equal(quiet.clicks, 0); assert.deepEqual(quiet.daily, Array(28).fill(0));
   assert.equal(o.lastSync.stopped, 'done');
+  assert.equal(golf.comparable, true);          // data since 56 days back
+  assert.equal(quiet.comparable, false);
+  assert.equal(o.totals.comparable, true);      // every site with data has full history
 });
 
 test('overview with an empty database', { skip }, async () => {
@@ -282,4 +285,14 @@ test('logout clears the cookie and needs the same origin', async () => {
   assert.equal(ok.status, 204);
   assert.match(ok.headers.get('set-cookie'), /Max-Age=0/);
   assert.equal((await handleApi(new Request('https://x/api/logout', { method: 'POST' }), {})).status, 405);
+});
+
+test('overview: a site younger than the previous period is not compared', { skip }, async () => {
+  const raw = new sqlite.DatabaseSync(':memory:');
+  for (const s of await loadMigrations()) raw.exec(s);
+  raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:ny.example')");
+  raw.exec("INSERT INTO site_daily VALUES (1, '2026-11-20', 5, 50, 100, 1), (1, '2026-10-20', 1, 10, 20, 1)");
+  const o = await overview(d1Binding(raw), 28);
+  assert.equal(o.sites[0].comparable, false);   // first data 20 Oct, previous period starts 30 Sep
+  assert.equal(o.totals.comparable, false);
 });

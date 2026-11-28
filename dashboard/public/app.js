@@ -74,7 +74,10 @@ const fmtPos = (v) => (v == null ? '–' : df.format(v));
 const fmtCtr = (v) => (v == null ? '–' : pf.format(v));
 
 // Change vs previous period. For position, lower is better.
-function change(cur, prev, { lowerIsBetter = false, asPoints = false } = {}) {
+const SHORT = { text: 'för kort historik för jämförelse', color: COLORS.flat };
+
+function change(cur, prev, { lowerIsBetter = false, asPoints = false, comparable = true } = {}) {
+  if (!comparable) return SHORT;
   if (cur == null || prev == null) return { text: 'ingen jämförelse', color: COLORS.flat };
   if (asPoints) {
     const diff = cur - prev;
@@ -88,7 +91,8 @@ function change(cur, prev, { lowerIsBetter = false, asPoints = false } = {}) {
   return { text: `${pct > 0 ? '+' : '−'}${Math.round(Math.abs(pct) * 100)} % mot föregående period`, color: pct > 0 ? COLORS.up : COLORS.down };
 }
 
-function ctrChange(cur, prev) {
+function ctrChange(cur, prev, comparable = true) {
+  if (!comparable) return SHORT;
   if (cur == null || prev == null) return { text: 'ingen jämförelse', color: COLORS.flat };
   const diff = (cur - prev) * 100;
   if (Math.abs(diff) < 0.05) return { text: 'oförändrad mot föregående period', color: COLORS.flat };
@@ -137,12 +141,12 @@ function renderMeta(o) {
 function renderKpis(o) {
   const box = $('kpis'); box.replaceChildren();
   if (!o.totals) { box.append(el('div', { class: 'empty' }, 'Ingen data ännu.')); return; }
-  const c = o.totals.current; const p = o.totals.previous;
+  const c = o.totals.current; const p = o.totals.previous; const cmp = o.totals.comparable;
   const items = [
-    ['Klick', nf.format(c.clicks), change(c.clicks, p.clicks)],
-    ['Visningar', nf.format(c.impressions), change(c.impressions, p.impressions)],
-    ['CTR', fmtCtr(c.ctr), ctrChange(c.ctr, p.ctr)],
-    ['Snittposition', fmtPos(c.position), change(c.position, p.position, { lowerIsBetter: true, asPoints: true })],
+    ['Klick', nf.format(c.clicks), change(c.clicks, p.clicks, { comparable: cmp })],
+    ['Visningar', nf.format(c.impressions), change(c.impressions, p.impressions, { comparable: cmp })],
+    ['CTR', fmtCtr(c.ctr), ctrChange(c.ctr, p.ctr, cmp)],
+    ['Snittposition', fmtPos(c.position), change(c.position, p.position, { lowerIsBetter: true, asPoints: true, comparable: cmp })],
   ];
   for (const [label, value, ch] of items) {
     box.append(el('div', { class: 'kpi' },
@@ -162,7 +166,7 @@ function renderSites(o) {
 
   if (!o.sites.length) { box.append(el('div', { class: 'empty' }, 'Inga sajter ännu.')); return; }
   for (const s of o.sites) {
-    const ch = change(s.clicks, s.prevClicks);
+    const ch = s.impressions === 0 ? change(0, 0) : change(s.clicks, s.prevClicks, { comparable: s.comparable });
     const hasClicks = s.daily.some((v) => v > 0);
     const series = hasClicks ? s.daily : s.dailyImpressions;
     box.append(el('button', {

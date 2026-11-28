@@ -40,6 +40,14 @@ export async function overview(db, days = 28) {
      WHERE s.active = 1 GROUP BY s.id`,
   ).bind(p.curFrom, p.curFrom, p.curFrom, p.curFrom, p.curFrom, p.prevFrom, p.through).all();
 
+  // A comparison is only meaningful if a site had data for the whole previous
+  // period. New sites show "för kort historik" instead of +500 %.
+  const { results: firsts } = await db.prepare(
+    'SELECT site_id, MIN(date) AS first FROM site_daily WHERE impressions > 0 GROUP BY site_id',
+  ).all();
+  const firstDate = new Map(firsts.map((r) => [r.site_id, r.first]));
+  const fullHistory = (id) => (firstDate.get(id) ?? '9999') <= p.prevFrom;
+
   const { results: daily } = await db.prepare(
     'SELECT site_id, date, clicks, impressions FROM site_daily WHERE date BETWEEN ? AND ?',
   ).bind(p.curFrom, p.through).all();
@@ -63,6 +71,7 @@ export async function overview(db, days = 28) {
       position: pos(r.pos_sum, r.impressions),
       prevClicks: r.prev_clicks,
       prevImpressions: r.prev_impressions,
+      comparable: fullHistory(r.id),
       daily: dates.map((d) => s.get(d)?.clicks ?? 0),
       dailyImpressions: dates.map((d) => s.get(d)?.impressions ?? 0),
     };
@@ -73,7 +82,9 @@ export async function overview(db, days = 28) {
     ctr: ctr(t.clicks, t.impressions), position: pos(t.pos_sum, t.impressions),
   });
 
-  return { through, lastSync, days, period: p, totals: { current: summarise(cur), previous: summarise(prev) }, sites };
+  const withData = sites.filter((s) => s.impressions > 0);
+  const comparable = withData.length > 0 && withData.every((s) => s.comparable);
+  return { through, lastSync, days, period: p, totals: { current: summarise(cur), previous: summarise(prev), comparable }, sites };
 }
 
 export const TABLE_LIMIT = 500;
