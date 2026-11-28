@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, broaderParent, segmentCovered, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -199,4 +199,19 @@ test('on the database: "driving range" on one of many city pages is aimed at /dr
   assert.equal(byQuery[1].evidence.hub_exists, false);
   assert.equal(byQuery[2].type, 'near_top3');            // mentions the city: stays on the city page
   assert.equal(byQuery[2].page_id, 1);
+});
+
+test('overview page for a spread query: the matching folder, never the home page', () => {
+  const rows = [
+    ...['los-angeles-ca', 'seattle-wa', 'sacramento-ca', 'phoenix-az'].map((c) => ({ url: `https://r.example/driving-ranges/${c}/`, impressions: 50 })),
+    { url: 'https://r.example/mini-golf/los-angeles-ca/', impressions: 40 },
+    { url: 'https://r.example/places/aroma-golf-range-los-angeles-ca/', impressions: 30 },
+  ];
+  assert.equal(chooseHub(rows, 'driving range'), 'https://r.example/driving-ranges/');
+  // No folder named like the query: the folder with most of the impressions.
+  assert.equal(chooseHub(rows, 'golf practice'), 'https://r.example/driving-ranges/');   // 200 of 270 = 74 %
+  const mixed = [...rows, { url: 'https://r.example/mini-golf/phoenix-az/', impressions: 60 }];
+  assert.equal(chooseHub(mixed, 'golf practice'), null);                                  // 200 of 330 = 61 %
+  // Spread evenly over unrelated folders: no overview page to point at.
+  assert.equal(chooseHub([{ url: 'https://r.example/a/x/', impressions: 10 }, { url: 'https://r.example/b/y/', impressions: 10 }], 'q'), null);
 });

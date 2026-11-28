@@ -191,6 +191,36 @@ export function broaderParent(url, query) {
   return null;
 }
 
+// Choose the overview page for a query spread over many pages:
+//   1. the deepest folder whose name matches the query and that holds at
+//      least 30 % of the impressions ("driving range" -> /driving-ranges/),
+//   2. otherwise the deepest folder holding at least 70 % of them,
+//   3. never the home page: that is not something to act on.
+export function chooseHub(rows, query) {
+  const byFolder = new Map();
+  let total = 0;
+  for (const r of rows) {
+    let u;
+    try { u = new URL(r.url); } catch { continue; }
+    total += r.impressions;
+    const parts = u.pathname.split('/').filter(Boolean);
+    const trailing = u.pathname.endsWith('/') ? '/' : '';
+    // Every folder above the page (not the page itself).
+    for (let i = 1; i < parts.length; i++) {
+      const key = `${u.origin}/${parts.slice(0, i).join('/')}${trailing}`;
+      const f = byFolder.get(key) ?? { url: key, depth: i, segment: parts[i - 1], impressions: 0 };
+      f.impressions += r.impressions;
+      byFolder.set(key, f);
+    }
+  }
+  if (!total) return null;
+  const folders = [...byFolder.values()].sort((a, b) => b.depth - a.depth || b.impressions - a.impressions);
+  const named = folders.find((f) => f.impressions / total >= 0.3 && segmentCovered(f.segment, query));
+  if (named) return named.url;
+  const dominant = folders.find((f) => f.impressions / total >= 0.7);
+  return dominant ? dominant.url : null;
+}
+
 // Closest common parent of a set of page addresses on the same host:
 // /driving-ranges/los-angeles-ca/ + /driving-ranges/phoenix-az/ -> /driving-ranges/
 export function commonParent(urls) {
@@ -277,7 +307,7 @@ export async function loadQueries(db, s = SETTINGS) {
     return { url: hubUrl, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
   };
   const hubFor = (q) => {
-    const url = commonParent(q.rows.map((r) => r.url));
+    const url = chooseHub(q.rows, text.get(q.query_id) ?? '');
     if (!url) return null;
     const id = pageId.get(`${q.site_id} ${url}`) ?? null;
     return { url, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
