@@ -1,4 +1,5 @@
 // SEO-cockpit dashboard. Plain JavaScript, no dependencies.
+import { buildPrompt } from './prompt.js';
 // Everything from the API is written with textContent: queries and URLs come
 // from Google and are never treated as HTML.
 
@@ -212,6 +213,38 @@ function describe(f) {
   };
 }
 
+// "Skapa prompt": fetches the page's other queries, builds the prompt and
+// shows it in a text box with a copy button. Nothing is sent anywhere else.
+function promptControls(item) {
+  const box = el('div', { class: 'prompt-box', hidden: '' });
+  const status = el('span', { class: 'muted small', role: 'status' });
+  const area = el('textarea', { class: 'prompt-text', readonly: '', rows: '14', 'aria-label': 'Prompt' });
+  const copy = el('button', { type: 'button', class: 'secondary' }, 'Kopiera prompt');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(area.value); status.textContent = 'Kopierad.'; } catch {
+      area.focus(); area.select(); status.textContent = 'Markerad: kopiera med Cmd+C eller Ctrl+C.';
+    }
+  });
+  box.append(area, el('div', { class: 'prompt-actions' }, copy, status));
+
+  const open = el('button', { type: 'button', class: 'secondary' }, 'Skapa prompt');
+  open.addEventListener('click', async () => {
+    if (!box.hidden) { box.hidden = true; open.textContent = 'Skapa prompt'; return; }
+    open.disabled = true; open.textContent = 'Skapar…';
+    try {
+      const ctx = await api(`/api/finding-context?id=${item.id}`);
+      if (ctx.error) throw new Error(ctx.error);
+      area.value = buildPrompt(ctx);
+      box.hidden = false; open.textContent = 'Dölj prompt'; status.textContent = '';
+    } catch (e) {
+      if (e instanceof AuthError) { showLogin(); return; }
+      open.textContent = 'Skapa prompt'; status.textContent = `Kunde inte skapa prompten: ${e.message}`;
+      box.hidden = false; area.value = '';
+    } finally { open.disabled = false; }
+  });
+  return el('div', { class: 'prompt' }, open, box);
+}
+
 function renderFindings() {
   const box = $('actions'); box.replaceChildren();
   const f = state.findings;
@@ -237,7 +270,8 @@ function renderFindings() {
           el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
         el('div', { class: 'action-title' }, d.title),
         el('div', { class: 'action-text' }, d.text),
-        el('div', { class: 'action-evidence' }, `Underlag: ${d.evidence}`))));
+        el('div', { class: 'action-evidence' }, `Underlag: ${d.evidence}`),
+        promptControls(item))));
   }
   more.hidden = f.items.length <= 10;
   more.textContent = state.showAll ? 'Visa färre' : `Visa alla ${nf.format(f.items.length)}`;

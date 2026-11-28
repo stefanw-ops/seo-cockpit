@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildPrompt } from '../dashboard/public/prompt.js';
+
+const base = {
+  site: 'golf.example', page: 'https://golf.example/se/stockholm/', market: 'se', query: 'golf stockholm', value: 12.4,
+  related: [{ query: 'golfbana stockholm', clicks: 2, impressions: 140, position: 8.25 }],
+};
+
+test('near top 3 prompt carries the data, the related queries and the task', () => {
+  const p = buildPrompt({ ...base, type: 'near_top3', evidence: {
+    position: 6.4, impressions: 568, clicks: 3, ctr: 0.0053, target_position: 3, expected_ctr_at_target: 0.031, pages: 2,
+    period: { from: '2026-10-29', to: '2026-11-25' } } });
+  for (const s of ['golf.example', 'https://golf.example/se/stockholm/', '"golf stockholm"', 'Snittposition: 6,4', 'Visningar: 568',
+    'CTR: 0,5 %', '+12 klick per månad', '3,1 %', '"golfbana stockholm": plats 8,3, 140 visningar', 'plats 1–3',
+    '2 sidor på sajten visas för sökfrågan', '/se/', '29 oktober 2026', '[KONTROLLERA]']) {
+    assert.ok(p.includes(s), `missing: ${s}`);
+  }
+});
+
+test('low CTR prompt asks for titles and descriptions within length limits', () => {
+  const p = buildPrompt({ ...base, type: 'low_ctr', related: [], evidence: {
+    position: 2.1, impressions: 300, clicks: 4, ctr: 0.0133, expected_ctr: 0.12, pages: 1, period: { from: '2026-10-29', to: '2026-11-25' } } });
+  for (const s of ['får för få klick', 'högst 60 tecken', 'högst 155 tecken', '12,0 %', 'inga andra sökfrågor']) {
+    assert.ok(p.includes(s), `missing: ${s}`);
+  }
+  assert.ok(!p.includes('sidor på sajten visas för sökfrågan'));
+});
+
+test('a prompt is plain text: odd characters in queries pass through unchanged', () => {
+  const p = buildPrompt({ ...base, type: 'near_top3', query: '<script>alert(1)</script>', evidence: {} });
+  assert.ok(p.includes('"<script>alert(1)</script>"'));   // shown via textarea.value, never as HTML
+});

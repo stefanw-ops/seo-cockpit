@@ -1,0 +1,70 @@
+// Builds a ready-to-paste prompt for one recommended action.
+// Pure function: used by the dashboard and tested in Node.
+
+const nf = new Intl.NumberFormat('sv-SE');
+const pct = (v) => (v == null ? '–' : `${new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(v * 100)} %`);
+const pos = (v) => (v == null ? '–' : new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(v));
+const day = (d) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('sv-SE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '–');
+
+function relatedList(related) {
+  if (!related?.length) return '- (inga andra sökfrågor med data)';
+  return related.map((r) => `- "${r.query}": plats ${pos(r.position)}, ${nf.format(r.impressions)} visningar, ${nf.format(r.clicks)} klick`).join('\n');
+}
+
+function facts(ctx) {
+  const e = ctx.evidence ?? {};
+  return [
+    `Sajt: ${ctx.site}`,
+    `Sida: ${ctx.page ?? '(okänd)'}`,
+    `Sökfråga: "${ctx.query}"`,
+    ...(ctx.market ? [`Marknad (URL-mapp): /${ctx.market}/`] : []),
+    '',
+    `Data från Google Search Console, ${day(e.period?.from)}–${day(e.period?.to)}:`,
+    `- Snittposition: ${pos(e.position)}`,
+    `- Visningar: ${nf.format(e.impressions ?? 0)}, klick: ${nf.format(e.clicks ?? 0)}, CTR: ${pct(e.ctr)}`,
+    ...(e.pages > 1 ? [`- Antal sidor på sajten som visas för sökfrågan: ${e.pages}`] : []),
+  ].join('\n');
+}
+
+const RULES = `Regler:
+- Skriv dina förslag (rubriker, texter, title, metabeskrivning) på samma språk som sidan.
+- Hitta inte på uppgifter om verksamheter, priser eller öppettider. Markera med [KONTROLLERA] där något måste verifieras.
+- Svara på svenska och börja med en sammanfattning på tre rader av vad som ger mest effekt.`;
+
+export function buildPrompt(ctx) {
+  const e = ctx.evidence ?? {};
+  if (ctx.type === 'low_ctr') {
+    return `Du är en erfaren SEO-specialist. Min sida rankar redan högt för en sökfråga men får för få klick. Hjälp mig få fler att klicka.
+
+${facts(ctx)}
+- Förväntad CTR på den placeringen enligt min egen data: ${pct(e.expected_ctr)}
+- Bedömd potential: cirka +${nf.format(Math.round(ctx.value))} klick per månad
+
+Andra sökfrågor samma sida visas för:
+${relatedList(ctx.related)}
+
+Gör så här:
+1. Läs sidans nuvarande title och metabeskrivning: ${ctx.page}
+2. Sök på "${ctx.query}" och se vad de andra resultaten skriver och vilka sökfunktioner som visas (karta, utdrag, vanliga frågor, bilder).
+3. Ge 5 förslag på ny title (högst 60 tecken) och metabeskrivning (högst 155 tecken) som matchar sökfrågan tydligare och sticker ut. Skriv en mening om varför för vart och ett.
+4. Säg om något på sidan eller i sökresultatet tar klicken (till exempel ett utdrag eller en karta) och vad sidan kan göra åt det, till exempel strukturerad data.
+
+${RULES}`;
+  }
+  return `Du är en erfaren SEO-specialist. Hjälp mig få en sida att klättra till topp 3 i Google för en sökfråga där den redan ligger nära.
+
+${facts(ctx)}
+- Bedömd potential på plats ${e.target_position ?? 3}: cirka +${nf.format(Math.round(ctx.value))} klick per månad (förväntad CTR där enligt min egen data: ${pct(e.expected_ctr_at_target)})
+
+Andra sökfrågor samma sida visas för:
+${relatedList(ctx.related)}
+
+Gör så här:
+1. Läs sidan: ${ctx.page}
+2. Sök på "${ctx.query}" och läs sidorna på plats 1–3.
+3. Jämför: vilka frågor, fakta och delar besvarar de som min sida saknar eller gör sämre?
+4. Ge konkreta ändringar i prioritetsordning: nya avsnitt med föreslagna rubriker och innehåll, förbättrad title och H1, och 3–5 interna länkar från andra sidor på sajten med föreslagen länktext.${e.pages > 1 ? `
+5. ${e.pages} sidor på sajten visas för sökfrågan. Bedöm om de konkurrerar med varandra och i så fall vilken som ska vara huvudsida och hur de andra ska hanteras.` : ''}
+
+${RULES}`;
+}

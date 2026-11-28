@@ -113,4 +113,11 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 .action-title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .action-text { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
 .action-evidence { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.prompt { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; margin-top: 4px; }
+.secondary { min-height: 40px; padding: 0 14px; border: 1px solid #D1D5DB; border-radius: 8px; background: #FFF; font-weight: 600; cursor: pointer; color: var(--ink); }
+.secondary:disabled { opacity: .6; cursor: default; }
+.prompt-box { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.prompt-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5;
+  border: 1px solid #D1D5DB; border-radius: 8px; padding: 10px 12px; background: #F9FAFB; color: var(--ink); resize: vertical; }
+.prompt-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 body.logged-out .nav, body.logged-out .meta { display: none; }

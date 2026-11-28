@@ -164,3 +164,34 @@ export async function findings(db) {
     totalValue: Math.round(items.reduce((a, f) => a + f.value, 0)),
   };
 }
+
+// Context for the prompt of one finding: the finding itself and the other
+// queries its page is shown for in the same period.
+export async function findingContext(db, id) {
+  const f = await db.prepare(
+    `SELECT f.id, f.type, f.value_clicks, f.evidence, f.site_id, f.page_id, s.label, s.property, p.url, p.market, q.query
+     FROM findings f JOIN sites s ON s.id = f.site_id
+     LEFT JOIN pages p ON p.id = f.page_id LEFT JOIN queries q ON q.id = f.query_id
+     WHERE f.id = ?`,
+  ).bind(id).first();
+  if (!f) return null;
+  const evidence = JSON.parse(f.evidence ?? '{}');
+  const from = evidence.period?.from; const to = evidence.period?.to;
+  let related = [];
+  if (f.page_id && from && to) {
+    const { results } = await db.prepare(
+      `SELECT q.query, SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions, SUM(d.pos_sum) AS pos_sum
+       FROM query_page_day d JOIN queries q ON q.id = d.query_id
+       WHERE d.site_id = ? AND d.date BETWEEN ? AND ? AND d.page_id = ?
+       GROUP BY d.query_id ORDER BY impressions DESC LIMIT 16`,
+    ).bind(f.site_id, from, to, f.page_id).all();
+    related = results.filter((r) => r.query !== f.query).slice(0, 15).map((r) => ({
+      query: r.query, clicks: r.clicks, impressions: r.impressions,
+      position: r.impressions ? r.pos_sum / r.impressions : null,
+    }));
+  }
+  return {
+    id: f.id, type: f.type, value: f.value_clicks, site: f.label || siteName(f.property),
+    page: f.url, market: f.market, query: f.query, evidence, related,
+  };
+}

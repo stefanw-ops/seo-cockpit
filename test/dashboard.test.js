@@ -316,3 +316,25 @@ test('findings API: this week\'s open findings with names, most valuable first',
   assert.equal(f.items[0].site, 'golf.example'); assert.equal(f.items[0].query, 'golf <b>');
   assert.equal(f.analysis.week, '2026-W48');
 });
+
+test('finding context: the finding plus the other queries of its page', { skip }, async () => {
+  const { findingContext } = await import('../dashboard/lib/queries.js');
+  const db = await seeded();
+  const raw = { exec: async (sql) => db.prepare(sql).bind().all() };
+  await raw.exec(`INSERT INTO findings (id, site_id, week, type, page_id, query_id, value_clicks, evidence) VALUES
+    (7, 1, '2026-W48', 'near_top3', 1, 1, 9.5, '{"position":7,"period":{"from":"2026-10-28","to":"2026-11-24"}}')`);
+  await raw.exec("INSERT INTO queries (id, site_id, query) VALUES (3, 1, 'golf nära mig')");
+  await raw.exec("INSERT INTO query_page_day VALUES (1, '2026-11-20', 1, 3, '', '', 0, 30, 270)");
+  const ctx = await findingContext(db, 7);
+  assert.equal(ctx.query, 'golf stockholm'); assert.equal(ctx.page, 'https://golf.example/a');
+  assert.deepEqual(ctx.related.map((r) => r.query), ['golf nära mig']);
+  assert.equal(ctx.related[0].position, 9);
+  assert.equal(await findingContext(db, 999), null);
+});
+
+test('finding context route rejects bad ids', { skip }, async () => {
+  _resetKeyCache();
+  const db = await seeded();
+  const r = await handleApi(new Request('https://x/api/finding-context?id=abc', { headers: { 'cf-access-jwt-assertion': token({}) } }), { ...env, DB: db }, { fetchImpl: certs });
+  assert.deepEqual(await r.json(), { error: 'Ogiltigt id' });
+});

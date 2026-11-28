@@ -7,7 +7,7 @@
 
 import { verifyAccess } from '../lib/auth.js';
 import { verifySession, passwordMatches, sessionCookie, clearCookie, loginConfigured } from '../lib/session.js';
-import { overview, table, findings } from '../lib/queries.js';
+import { overview, table, findings, findingContext } from '../lib/queries.js';
 import { parseDays, parseTableParams } from '../lib/params.js';
 
 const json = (status, body, extra = {}) => new Response(body === null ? null : JSON.stringify(body), {
@@ -19,6 +19,11 @@ const READ_ROUTES = {
   '/api/overview': (db, url) => overview(db, parseDays(url.searchParams.get('days'))),
   '/api/table': (db, url) => table(db, parseTableParams(url.searchParams)),
   '/api/findings': (db) => findings(db),
+  '/api/finding-context': async (db, url) => {
+    const id = Number(url.searchParams.get('id'));
+    if (!Number.isInteger(id) || id < 1) return { error: 'Ogiltigt id' };
+    return (await findingContext(db, id)) ?? { error: 'Finns inte' };
+  },
 };
 
 // Requests that change state must come from this site itself.
