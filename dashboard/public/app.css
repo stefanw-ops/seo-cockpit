@@ -102,6 +102,13 @@ h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 700; 
 .prompt-box { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .prompt-text { width: 100%; font-family: var(--mono); font-size: 12px; line-height: 1.55; border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; background: var(--inset); color: var(--ink); resize: vertical; }
 .prompt-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ghost { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #2A3A52; background: transparent; color: var(--ink-2); font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.ghost:hover { border-color: var(--accent); color: #FFF; }
+.ghost:disabled { opacity: .6; cursor: default; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 10; max-width: min(640px, calc(100vw - 32px));
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 10px; background: #111A27; border: 1px solid var(--accent);
+  box-shadow: 0 8px 30px rgba(0,0,0,.5), 0 0 16px rgba(var(--accent-rgb), .25); font-size: 13px; color: var(--ink); }
+.toast .link-btn { color: var(--accent); }
 
 .group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 2px 2px; border-bottom: 1px solid var(--line); }
 .group-head h3 { margin: 0; font-family: var(--display); font-size: 15px; color: var(--ink-strong); }

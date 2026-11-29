@@ -207,3 +207,57 @@ export async function findingContext(db, id) {
     page: f.url ?? evidence.hub_url ?? null, market: f.market, query: f.query, evidence, related,
   };
 }
+
+// --- Marking actions done (the only writes the dashboard makes) ----------
+
+async function sums(db, sql, params) {
+  const r = await db.prepare(sql).bind(...params).first();
+  const impressions = r?.impressions ?? 0;
+  return {
+    clicks: r?.clicks ?? 0,
+    impressions,
+    position: impressions ? (r.pos_sum ?? 0) / impressions : null,
+  };
+}
+
+// Marks an open finding done and stores the baseline: the page and the query
+// over the 28 days up to the latest data, to compare against four weeks later.
+export async function markDone(db, id, now = new Date()) {
+  const f = await db.prepare(
+    "SELECT id, site_id, page_id, query_id, type FROM findings WHERE id = ? AND status = 'open'",
+  ).bind(id).first();
+  if (!f) return { ok: false, error: 'Åtgärden finns inte eller är redan hanterad' };
+
+  const through = (await db.prepare('SELECT MAX(date) AS d FROM site_daily WHERE site_id = ?').bind(f.site_id).first())?.d;
+  let baseline = null;
+  if (through) {
+    const p = periods(through, 28);
+    baseline = {
+      period: { from: p.curFrom, to: p.through },
+      page: f.page_id ? await sums(db,
+        `SELECT SUM(clicks) AS clicks, SUM(impressions) AS impressions, SUM(pos_sum) AS pos_sum
+         FROM page_day WHERE site_id = ? AND date BETWEEN ? AND ? AND page_id = ?`,
+        [f.site_id, p.curFrom, p.through, f.page_id]) : null,
+      query: f.query_id ? await sums(db,
+        `SELECT SUM(clicks) AS clicks, SUM(impressions) AS impressions, SUM(pos_sum) AS pos_sum
+         FROM query_page_day WHERE site_id = ? AND date BETWEEN ? AND ? AND query_id = ?`,
+        [f.site_id, p.curFrom, p.through, f.query_id]) : null,
+    };
+  }
+
+  const done = await db.prepare("UPDATE findings SET status = 'done' WHERE id = ? AND status = 'open'").bind(id).run();
+  if (!(done.meta?.changes > 0)) return { ok: false, error: 'Åtgärden hann ändras, ladda om sidan' };
+  await db.prepare(
+    `INSERT INTO actions (finding_id, site_id, page_id, description, done_at, baseline)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(f.id, f.site_id, f.page_id, f.type, now.toISOString(), JSON.stringify(baseline)).run();
+  return { ok: true, id };
+}
+
+// Undo a mark made by mistake: the finding is open again and its log row goes.
+export async function undoDone(db, id) {
+  const r = await db.prepare("UPDATE findings SET status = 'open' WHERE id = ? AND status = 'done'").bind(id).run();
+  if (!(r.meta?.changes > 0)) return { ok: false, error: 'Inget att ångra' };
+  await db.prepare('DELETE FROM actions WHERE finding_id = ? AND measured_at IS NULL').bind(id).run();
+  return { ok: true, id };
+}

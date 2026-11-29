@@ -22,6 +22,7 @@ function d1Binding(raw) {
         bind(...a) { args = a; return stmt; },
         async all() { return { results: raw.prepare(sql).all(...args) }; },
         async first() { return raw.prepare(sql).get(...args) ?? null; },
+        async run() { const r = raw.prepare(sql).run(...args); return { meta: { changes: Number(r.changes) } }; },
       };
       return stmt;
     },
@@ -337,4 +338,52 @@ test('finding context route rejects bad ids', { skip }, async () => {
   const db = await seeded();
   const r = await handleApi(new Request('https://x/api/finding-context?id=abc', { headers: { 'cf-access-jwt-assertion': token({}) } }), { ...env, DB: db }, { fetchImpl: certs });
   assert.deepEqual(await r.json(), { error: 'Ogiltigt id' });
+});
+
+// --- marking actions done ---------------------------------------------------------
+async function withFinding() {
+  const db = await seeded();
+  await db.prepare(`INSERT INTO findings (id, site_id, week, type, page_id, query_id, value_clicks, evidence) VALUES
+    (5, 1, '2026-W48', 'near_top3', 1, 1, 9.5, '{}')`).bind().run();
+  return db;
+}
+
+test('mark done: status done, baseline for page and query over 28 days, undo restores', { skip }, async () => {
+  const { markDone, undoDone } = await import('../dashboard/lib/queries.js');
+  const db = await withFinding();
+  const r = await markDone(db, 5, new Date('2026-11-29T08:00:00Z'));
+  assert.equal(r.ok, true);
+  const f = await db.prepare('SELECT status FROM findings WHERE id = 5').first();
+  assert.equal(f.status, 'done');
+  const a = await db.prepare('SELECT * FROM actions WHERE finding_id = 5').first();
+  const b = JSON.parse(a.baseline);
+  assert.deepEqual(b.period, { from: '2026-10-28', to: '2026-11-24' });
+  assert.equal(b.page.clicks, 56); assert.equal(b.page.impressions, 28 * 20); assert.equal(b.page.position, 5);
+  assert.equal(b.query.impressions, 28 * 8);
+  assert.equal(a.done_at, '2026-11-29T08:00:00.000Z');
+
+  assert.equal((await markDone(db, 5)).ok, false, 'twice');
+  assert.equal((await undoDone(db, 5)).ok, true);
+  assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'open');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM actions').first()).n, 0);
+  assert.equal((await undoDone(db, 5)).ok, false, 'nothing to undo');
+});
+
+test('write routes: POST only, same origin, signed in, numeric id', { skip }, async () => {
+  const db = await withFinding();
+  const env2 = { LOGIN_PASSWORD: PW, DB: db };
+  const cookie = (await handleApi(loginReq(PW), env2)).headers.get('set-cookie').split(';')[0];
+  const post = (body, { origin = 'https://x', withCookie: c = true, method = 'POST' } = {}) => handleApi(new Request('https://x/api/finding-done', {
+    method, headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}), ...(c ? { cookie } : {}) },
+    ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+  }), env2);
+  assert.equal((await post({ id: 5 }, { method: 'GET' })).status, 405);
+  assert.equal((await post({ id: 5 }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post({ id: 5 }, { origin: null })).status, 403);
+  assert.equal((await post({ id: 5 }, { withCookie: false })).status, 401);
+  assert.equal((await post({ id: 'x' })).status, 400);
+  assert.equal((await post({ id: 999 })).status, 409);
+  const ok = await post({ id: 5 });
+  assert.equal(ok.status, 200);
+  assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'done');
 });

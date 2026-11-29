@@ -223,3 +223,17 @@ test('spread over many places of one brand: a collection page for the brand', ()
   // The brand word is not in the query: the folder itself.
   assert.deepEqual(chooseHub(rows, 'golf near me open late'), { url: 'https://r.example/places/' });
 });
+
+test('a query marked done is not suggested again for eight weeks', { skip }, async () => {
+  const db = await seeded();
+  const first = await runAnalysis(db, { week: '2026-W48' });
+  assert.equal(first.findings.length, 1);
+  const id = db.raw.prepare('SELECT id FROM findings').get().id;
+  db.raw.exec(`UPDATE findings SET status = 'done' WHERE id = ${id}`);
+  db.raw.prepare('INSERT INTO actions (finding_id, site_id, description, done_at) VALUES (?, 1, ?, ?)').run(id, 'near_top3', new Date().toISOString());
+  const again = await runAnalysis(db, { week: '2026-W49' });
+  assert.equal(again.findings.length, 0);
+  // After the quiet period it may come back.
+  db.raw.prepare('UPDATE actions SET done_at = ?').run(new Date(Date.now() - 60 * 86_400_000).toISOString());
+  assert.equal((await runAnalysis(db, { week: '2026-W50' })).findings.length, 1);
+});

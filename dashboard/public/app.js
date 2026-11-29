@@ -308,7 +308,65 @@ function promptControls(item) {
       box.hidden = false; area.value = '';
     } finally { open.disabled = false; }
   });
-  return el('div', { class: 'prompt' }, open, box);
+  return el('div', { class: 'prompt' }, el('div', { class: 'prompt-actions' }, open, doneButton(item)), box);
+}
+
+// --- Marking done ------------------------------------------------------------
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new AuthError('Inte inloggad');
+  if (!res.ok || !data.ok) throw new Error(data.error || `Fel ${res.status}`);
+  return data;
+}
+
+function refreshAfterChange() {
+  const f = state.findings;
+  f.total = f.items.length;
+  f.totalValue = Math.round(f.items.reduce((a, i) => a + i.value, 0));
+  renderFindings();
+  if (state.overview) { renderKpis(state.overview); renderSites(state.overview); }
+}
+
+let toastTimer;
+function toast(text, undo) {
+  let t = $('toast');
+  if (!t) { t = el('div', { id: 'toast', class: 'toast', role: 'status' }); document.body.append(t); }
+  t.replaceChildren(el('span', {}, text));
+  if (undo) t.append(el('button', { type: 'button', class: 'link-btn', onclick: undo }, 'Ångra'));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 10_000);
+}
+
+function doneButton(item) {
+  const b = el('button', { type: 'button', class: 'ghost' }, 'Markera klar');
+  b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Sparar…';
+    try {
+      await post('/api/finding-done', { id: item.id });
+      const items = state.findings.items;
+      const at = items.findIndex((i) => i.id === item.id);
+      if (at >= 0) items.splice(at, 1);
+      refreshAfterChange();
+      toast(`Klar: ”${item.query}” på ${item.site}. Läget före ändringen är sparat.`, async () => {
+        try {
+          await post('/api/finding-undo', { id: item.id });
+          state.findings.items.splice(Math.min(at, state.findings.items.length), 0, item);
+          refreshAfterChange();
+          toast(`Ångrat: ”${item.query}” är tillbaka i listan.`);
+        } catch (e) { toast(`Kunde inte ångra: ${e.message}`); }
+      });
+    } catch (e) {
+      if (e instanceof AuthError) { showLogin(); return; }
+      b.disabled = false; b.textContent = 'Markera klar';
+      toast(`Kunde inte markera: ${e.message}`);
+    }
+  });
+  return b;
 }
 
 function renderFindings() {
@@ -447,6 +505,7 @@ async function loadTable() {
 async function loadOverview() {
   try {
     const o = await api(`/api/overview?days=${state.days}`);
+    state.overview = o;
     showApp();
     renderMeta(o); renderKpis(o); renderSites(o);
     return true;

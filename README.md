@@ -48,8 +48,11 @@ från byggvariabler hos Cloudflare, så databasens id aldrig hamnar i repot.
   och en signerad sessionskaka. Max 5 försök per minut och adress.
   Cloudflare Access godtas också om byggvariablerna för det finns.
 - Utan giltig inloggning svarar API:et 401 och rör inte databasen.
-- API:et tar bara emot GET och kör bara SELECT. Parametrar tolkas strikt och
-  når SQL endast som bundna värden.
+- API:et läser, med två undantag: *markera klar* och *ångra* (`/api/finding-done`,
+  `/api/finding-undo`). De kräver POST, inloggning och anrop från dashboardens egen
+  adress, och tar bara ett åtgärdsnummer. Markera klar sparar en baslinje
+  (sidans och sökfrågans siffror de senaste 28 dagarna) för effektmätningen.
+- Parametrar tolkas strikt och når SQL endast som bundna värden.
 - Dashboarden läser dagssummor (`site_daily`), inte rådata.
 
 Uppsättning steg för steg: [docs/dashboard-setup.md](docs/dashboard-setup.md).

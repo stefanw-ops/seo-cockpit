@@ -3,11 +3,12 @@
 // Static files in public/ are served by Cloudflare directly. Requests to
 // /api/* reach this Worker. Data is only served to a signed-in browser:
 // either a password session (LOGIN_PASSWORD) or, if configured later, a
-// Cloudflare Access login. The database is only read, never written.
+// Cloudflare Access login. The database is read, except for two writes:
+// marking an action done and undoing that (POST, signed in, same origin).
 
 import { verifyAccess } from '../lib/auth.js';
 import { verifySession, passwordMatches, sessionCookie, clearCookie, loginConfigured } from '../lib/session.js';
-import { overview, table, findings, findingContext } from '../lib/queries.js';
+import { overview, table, findings, findingContext, markDone, undoDone } from '../lib/queries.js';
 import { parseDays, parseTableParams } from '../lib/params.js';
 
 const json = (status, body, extra = {}) => new Response(body === null ? null : JSON.stringify(body), {
@@ -24,6 +25,11 @@ const READ_ROUTES = {
     if (!Number.isInteger(id) || id < 1) return { error: 'Ogiltigt id' };
     return (await findingContext(db, id)) ?? { error: 'Finns inte' };
   },
+};
+
+const WRITE_ROUTES = {
+  '/api/finding-done': (db, id) => markDone(db, id),
+  '/api/finding-undo': (db, id) => undoDone(db, id),
 };
 
 // Requests that change state must come from this site itself.
@@ -73,6 +79,26 @@ export async function handleApi(request, env, deps = {}) {
   if (url.pathname === '/api/logout') {
     if (request.method !== 'POST' || !sameOrigin(request)) return json(405, { error: 'Fel metod' });
     return json(204, null, { 'set-cookie': clearCookie() });
+  }
+
+  if (WRITE_ROUTES[url.pathname]) {
+    if (request.method !== 'POST') return json(405, { error: 'Fel metod' });
+    if (!sameOrigin(request)) return json(403, { error: 'Fel ursprung' });
+    if (!(await isSignedIn(request, env, deps))) return json(401, { error: 'Inte inloggad' });
+    if (!env.DB) return json(500, { error: 'Databasen är inte kopplad (bindning DB saknas)' });
+    let id;
+    try {
+      const text = await request.text();
+      if (text.length > 200) return json(400, { error: 'Felaktig begäran' });
+      id = Number(JSON.parse(text)?.id);
+    } catch { return json(400, { error: 'Felaktig begäran' }); }
+    if (!Number.isInteger(id) || id < 1) return json(400, { error: 'Ogiltigt id' });
+    try {
+      const r = await WRITE_ROUTES[url.pathname](env.DB, id);
+      return json(r.ok ? 200 : 409, r);
+    } catch {
+      return json(500, { error: 'Något gick fel i databasen' });
+    }
   }
 
   if (request.method !== 'GET') return json(405, { error: 'Bara läsning är tillåten' });

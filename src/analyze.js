@@ -25,6 +25,7 @@ export const SETTINGS = {
   lowCtr: { maxPos: 4, maxShareOfExpected: 0.6, minMissingClicks: 3 },
   shrinkImpressions: 200,    // how much own data a position needs before it outweighs the prior
   minValue: 1,               // clicks per month
+  doneQuietDays: 56,         // a query marked done is left alone this long, so its effect can show
   // A query shown for many pages with no clear main page is broader than any
   // one page (e.g. "golf range" across 19 city pages): not a page action.
   broad: { minPages: 4, maxMainShare: 0.5 },
@@ -353,7 +354,14 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
   const thisWeek = week ?? isoWeek(new Date().toISOString().slice(0, 10));
 
   const curves = buildCurves(queries.filter((q) => !q.brand));
-  const findings = findOpportunities(queries, curves, s);
+
+  // Queries whose action was marked done recently are not suggested again.
+  const since = new Date(Date.now() - s.doneQuietDays * 86_400_000).toISOString();
+  const { rows: doneRows } = await db.query(
+    `SELECT f.site_id, f.query_id FROM actions a JOIN findings f ON f.id = a.finding_id WHERE a.done_at >= ?`, [since],
+  );
+  const quiet = new Set(doneRows.map((r) => `${r.site_id}:${r.query_id}`));
+  const findings = findOpportunities(queries.filter((q) => !quiet.has(`${q.site_id}:${q.query_id}`)), curves, s);
 
   // Replace this week's open findings; findings someone has acted on stay.
   await db.query("DELETE FROM findings WHERE week = ? AND status = 'open'", [thisWeek]);
@@ -372,7 +380,7 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     [JSON.stringify(meta)],
   );
   const count = (t) => findings.filter((f) => f.type === t).length;
-  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad') });
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad'), resting: quiet.size });
   return { week: thisWeek, findings };
 }
 
