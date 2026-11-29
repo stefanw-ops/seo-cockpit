@@ -8,7 +8,7 @@ const pf = new Intl.NumberFormat('sv-SE', { style: 'percent', minimumFractionDig
 const df = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const COLORS = { up: 'var(--up)', down: 'var(--down)', flat: 'var(--flat)' };
 
-const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [], findings: null, showAll: false };
+const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [], findings: null, showAll: false, actionSort: 'value', actionSite: '' };
 
 const $ = (id) => document.getElementById(id);
 function el(tag, attrs = {}, ...children) {
@@ -320,28 +320,55 @@ function renderFindings() {
     box.append(el('div', { class: 'empty' }, 'Ingen analys än. Den körs vid veckans första synk.'));
     more.hidden = true; return;
   }
-  $('actions-note').textContent = `Vecka ${f.analysis.week.split('-W')[1]} · underlag ${shortDate(f.analysis.from)}–${shortDate(f.analysis.to)} · sorterade efter möjliga extra klick per månad`;
-  if (!f.items.length) { box.append(el('div', { class: 'empty' }, 'Inga åtgärder den här veckan.')); more.hidden = true; return; }
-  const shown = state.showAll ? f.items : f.items.slice(0, 10);
-  for (const item of shown) {
-    const d = describe(item);
-    box.append(el('article', { class: 'action' },
-      el('div', { class: 'action-gain' },
-        el('span', { class: 'num' }, `+${nf.format(Math.round(item.value))}`),
-        el('span', { class: 'muted small' }, 'klick/mån')),
-      el('div', { class: 'action-body' },
-        el('div', { class: 'action-tags' },
-          el('span', { class: 'chip' }, TYPE_LABEL[item.type] ?? item.type),
-          el('span', { class: 'action-site' }, item.site),
-          el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
-        el('div', { class: 'action-title' }, d.title),
-        el('div', { class: 'action-text' }, d.text),
-        el('div', { class: 'action-evidence' }, `Underlag: ${d.evidence}`),
-        promptControls(item))));
+  $('actions-note').textContent = `Vecka ${f.analysis.week.split('-W')[1]} · underlag ${shortDate(f.analysis.from)}–${shortDate(f.analysis.to)} · ${state.actionSort === 'site' ? 'grupperade per sajt' : 'sorterade efter möjliga extra klick per månad'}`;
+  // Site filter options from this week's findings.
+  const sel = $('action-site');
+  const sitesWith = [...new Map(f.items.map((i) => [i.siteId, i.site])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'sv'));
+  sel.replaceChildren(el('option', { value: '' }, 'Alla sajter'), ...sitesWith.map(([id, name]) => el('option', { value: String(id) }, name)));
+  sel.value = state.actionSite;
+
+  const items = state.actionSite ? f.items.filter((i) => String(i.siteId) === state.actionSite) : f.items;
+  if (!items.length) { box.append(el('div', { class: 'empty' }, 'Inga åtgärder den här veckan.')); more.hidden = true; return; }
+
+  if (state.actionSort === 'site') {
+    // Grouped per site (alphabetical), most valuable first within each site.
+    const groups = new Map();
+    for (const i of items) { if (!groups.has(i.site)) groups.set(i.site, []); groups.get(i.site).push(i); }
+    for (const [site, list] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0], 'sv'))) {
+      const total = Math.round(list.reduce((a, i) => a + i.value, 0));
+      box.append(el('div', { class: 'group-head' },
+        el('h3', {}, site),
+        el('span', {}, `${list.length} åtgärder · `, el('span', { class: 'accent' }, `+${nf.format(total)}`), ' klick/mån')));
+      for (const item of list.sort((a, b) => b.value - a.value)) box.append(actionCard(item));
+    }
+    more.hidden = true;
+    return;
   }
-  more.hidden = f.items.length <= 10;
-  more.textContent = state.showAll ? 'Visa färre' : `Visa alla ${nf.format(f.items.length)}`;
+
+  const sorted = [...items].sort((a, b) => b.value - a.value);
+  const shown = state.showAll || state.actionSite ? sorted : sorted.slice(0, 10);
+  for (const item of shown) box.append(actionCard(item));
+  more.hidden = state.actionSite || items.length <= 10;
+  more.textContent = state.showAll ? 'Visa färre' : `Visa alla ${nf.format(items.length)}`;
 }
+
+function actionCard(item) {
+  const d = describe(item);
+  return el('article', { class: 'action' },
+    el('div', { class: 'action-gain' },
+      el('span', { class: 'num' }, `+${nf.format(Math.round(item.value))}`),
+      el('span', { class: 'muted small' }, 'klick/mån')),
+    el('div', { class: 'action-body' },
+      el('div', { class: 'action-tags' },
+        el('span', { class: 'chip' }, TYPE_LABEL[item.type] ?? item.type),
+        el('span', { class: 'action-site' }, item.site),
+        el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
+      el('div', { class: 'action-title' }, d.title),
+      el('div', { class: 'action-text' }, d.text),
+      el('div', { class: 'action-evidence' }, `Underlag: ${d.evidence}`),
+      promptControls(item)));
+}
+
 
 const COLUMNS = {
   pages: [['site', 'Sajt'], ['text', 'Sida'], ['clicks', 'Klick', 'r'], ['impressions', 'Visningar', 'r'], ['ctr', 'CTR', 'r'], ['position', 'Position', 'r']],
@@ -453,15 +480,23 @@ function init() {
     clearTimeout(timer);
     timer = setTimeout(() => { state.q = e.target.value.trim(); loadTable(); }, 300);
   });
-  for (const tab of document.querySelectorAll('.tab')) {
+  for (const tab of document.querySelectorAll('.tab[data-kind]')) {
     tab.addEventListener('click', () => {
-      for (const t of document.querySelectorAll('.tab')) { t.classList.toggle('is-active', t === tab); t.setAttribute('aria-selected', String(t === tab)); }
+      for (const t of document.querySelectorAll('.tab[data-kind]')) { t.classList.toggle('is-active', t === tab); t.setAttribute('aria-selected', String(t === tab)); }
       state.kind = tab.dataset.kind; state.sort = 'clicks'; state.dir = -1; loadTable();
     });
   }
   $('login-form').addEventListener('submit', submitLogin);
   $('logout').addEventListener('click', logout);
   $('actions-more').addEventListener('click', () => { state.showAll = !state.showAll; renderFindings(); });
+  $('action-site').addEventListener('change', (e) => { state.actionSite = e.target.value; renderFindings(); });
+  for (const b of document.querySelectorAll('[data-action-sort]')) {
+    b.addEventListener('click', () => {
+      state.actionSort = b.dataset.actionSort;
+      for (const x of document.querySelectorAll('[data-action-sort]')) { x.classList.toggle('is-active', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+      renderFindings();
+    });
+  }
   start();
 }
 

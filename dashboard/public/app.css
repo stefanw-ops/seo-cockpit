@@ -103,6 +103,11 @@ h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 700; 
 .prompt-text { width: 100%; font-family: var(--mono); font-size: 12px; line-height: 1.55; border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px; background: var(--inset); color: var(--ink); resize: vertical; }
 .prompt-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
+.group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 2px 2px; border-bottom: 1px solid var(--line); }
+.group-head h3 { margin: 0; font-family: var(--display); font-size: 15px; color: var(--ink-strong); }
+.group-head span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.group-head .accent { color: var(--accent); }
+
 /* Sites list */
 .site-list { padding: 4px 16px; }
 .site { display: flex; align-items: center; gap: 10px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line-soft); background: none; width: 100%; min-height: 48px; text-align: left; cursor: pointer; color: var(--ink); }

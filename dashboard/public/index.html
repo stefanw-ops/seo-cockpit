@@ -69,6 +69,16 @@
         <h2 id="actions-h">Veckans åtgärder</h2>
         <span id="actions-note" class="mono muted small"></span>
       </div>
+      <div class="controls">
+        <div class="tabs" role="group" aria-label="Sortera åtgärder">
+          <button type="button" class="tab is-active" aria-pressed="true" data-action-sort="value">Värde</button>
+          <button type="button" class="tab" aria-pressed="false" data-action-sort="site">Sajt</button>
+        </div>
+        <label class="field">
+          <span class="field-label">Visa</span>
+          <select id="action-site"><option value="">Alla sajter</option></select>
+        </label>
+      </div>
       <div id="actions" class="actions"></div>
       <button type="button" id="actions-more" class="link-btn" hidden></button>
     </section>
