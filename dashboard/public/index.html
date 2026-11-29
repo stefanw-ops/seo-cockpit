@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070B12">
 <title>SEO-cockpit</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap">
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
@@ -15,7 +17,10 @@
 <div class="wrap">
 
   <header class="top">
-    <div class="brand">SEO-cockpit</div>
+    <a href="#" class="brand" aria-label="SEO-cockpit, översikt">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 18 L12 12 L16 15 L21 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="brand-text">SEO<span class="accent">//</span>COCKPIT</span>
+    </a>
     <nav class="nav" aria-label="Huvudmeny">
       <a href="#" class="nav-item is-active" aria-current="page">Översikt</a>
       <a href="#atgarder" class="nav-item">Åtgärder</a>
@@ -23,22 +28,23 @@
       <span class="nav-item is-soon" title="Kommer i fas 4">Uppföljning</span>
     </nav>
     <div class="meta">
+      <span id="sync-pill" class="pill" hidden></span>
       <label class="period">
         <span class="sr-only">Period</span>
         <select id="days">
-          <option value="7">Senaste 7 dagarna</option>
-          <option value="28" selected>Senaste 28 dagarna</option>
-          <option value="90">Senaste 90 dagarna</option>
+          <option value="7">7 dagar</option>
+          <option value="28" selected>28 dagar</option>
+          <option value="90">90 dagar</option>
         </select>
       </label>
-      <span id="through" class="muted"></span>
+      <span id="through" class="mono muted"></span>
       <button type="button" id="logout" class="link-btn" hidden>Logga ut</button>
     </div>
   </header>
 
   <div id="notice" class="notice" hidden></div>
 
-  <section id="login" class="login" hidden aria-labelledby="login-h">
+  <section id="login" class="login panel" hidden aria-labelledby="login-h">
     <h2 id="login-h">Logga in</h2>
     <form id="login-form" class="login-form">
       <label class="field">
@@ -57,27 +63,39 @@
     <div class="kpi skeleton"></div><div class="kpi skeleton"></div>
   </section>
 
-  <section class="block" id="atgarder" aria-labelledby="actions-h">
-    <div class="block-head">
-      <h2 id="actions-h">Veckans åtgärder</h2>
-      <span id="actions-note" class="muted small"></span>
-    </div>
-    <div id="actions" class="actions"></div>
-    <button type="button" id="actions-more" class="link-btn" hidden></button>
-  </section>
+  <div class="split">
+    <section class="block main-col" id="atgarder" aria-labelledby="actions-h">
+      <div class="block-head">
+        <h2 id="actions-h">Veckans åtgärder</h2>
+        <span id="actions-note" class="mono muted small"></span>
+      </div>
+      <div id="actions" class="actions"></div>
+      <button type="button" id="actions-more" class="link-btn" hidden></button>
+    </section>
 
-  <section class="block" aria-labelledby="sites-h">
-    <div class="block-head">
-      <h2 id="sites-h">Sajter</h2>
-      <span class="muted small">Klick under perioden. Klicka på en sajt för att se dess sidor.</span>
-    </div>
-    <div class="sites" id="sites"></div>
-  </section>
+    <aside class="side-col">
+      <section class="block" aria-labelledby="sites-h">
+        <div class="block-head">
+          <h2 id="sites-h">Sajter</h2>
+          <span class="mono muted small">klick · trend</span>
+        </div>
+        <div class="panel site-list" id="sites"></div>
+      </section>
+
+      <section class="panel status" aria-labelledby="status-h">
+        <div class="status-head">
+          <h2 id="status-h" class="mono label">Systemstatus</h2>
+          <span id="status-ok" class="mono small"></span>
+        </div>
+        <dl id="status" class="status-list"></dl>
+      </section>
+    </aside>
+  </div>
 
   <section class="block" id="utforska" aria-labelledby="table-h">
     <div class="block-head">
       <h2 id="table-h">Utforska</h2>
-      <span id="table-note" class="muted small"></span>
+      <span id="table-note" class="mono muted small"></span>
     </div>
 
     <div class="controls">
@@ -91,17 +109,17 @@
       </label>
       <label class="field field-grow">
         <span class="field-label">Sök</span>
-        <input id="q" type="search" placeholder="Del av adress eller sökfråga" autocomplete="off" maxlength="100">
+        <input id="q" type="search" placeholder="del av adress eller sökfråga" autocomplete="off" maxlength="100">
       </label>
     </div>
 
-    <div class="table-box">
+    <div class="table-box panel">
       <table class="data">
         <thead><tr id="thead"></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
-    <p id="table-foot" class="muted small"></p>
+    <p id="table-foot" class="mono muted small"></p>
   </section>
 
   </div>

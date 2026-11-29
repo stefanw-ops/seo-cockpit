@@ -82,9 +82,21 @@ export async function overview(db, days = 28) {
     ctr: ctr(t.clicks, t.impressions), position: pos(t.pos_sum, t.impressions),
   });
 
+  // For the status panel: today's D1 writes and how many sites have data for
+  // the latest day.
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const usageRow = await db.prepare('SELECT rows_written FROM d1_usage WHERE day = ?').bind(todayUtc).first();
+  const coverRow = await db.prepare('SELECT COUNT(*) AS n FROM site_daily WHERE date = ? AND impressions > 0').bind(through).first();
+  const status = {
+    writesToday: usageRow?.rows_written ?? 0,
+    writeBudget: 80000,
+    sitesWithLatestDay: coverRow?.n ?? 0,
+    activeSites: sites.length,
+  };
+
   const withData = sites.filter((s) => s.impressions > 0);
   const comparable = withData.length > 0 && withData.every((s) => s.comparable);
-  return { through, lastSync, days, period: p, totals: { current: summarise(cur), previous: summarise(prev), comparable }, sites };
+  return { through, lastSync, days, period: p, status, totals: { current: summarise(cur), previous: summarise(prev), comparable }, sites };
 }
 
 export const TABLE_LIMIT = 500;

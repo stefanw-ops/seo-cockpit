@@ -75,7 +75,7 @@ const fmtPos = (v) => (v == null ? '–' : df.format(v));
 const fmtCtr = (v) => (v == null ? '–' : pf.format(v));
 
 // Change vs previous period. For position, lower is better.
-const SHORT = { text: 'för kort historik för jämförelse', color: COLORS.flat };
+const SHORT = { text: 'för kort historik', color: COLORS.flat };
 
 function change(cur, prev, { lowerIsBetter = false, asPoints = false, comparable = true } = {}) {
   if (!comparable) return SHORT;
@@ -84,12 +84,12 @@ function change(cur, prev, { lowerIsBetter = false, asPoints = false, comparable
     const diff = cur - prev;
     if (Math.abs(diff) < 0.05) return { text: 'oförändrad mot föregående period', color: COLORS.flat };
     const better = lowerIsBetter ? diff < 0 : diff > 0;
-    return { text: `${diff > 0 ? '+' : '−'}${df.format(Math.abs(diff))} mot föregående period`, color: better ? COLORS.up : COLORS.down };
+    return { text: `${better ? '▲' : '▼'} ${diff > 0 ? '+' : '−'}${df.format(Math.abs(diff))} mot föregående`, color: better ? COLORS.up : COLORS.down };
   }
   if (prev === 0) return cur === 0 ? { text: 'ingen trafik under perioden', color: COLORS.flat } : { text: 'ny mot föregående period', color: COLORS.up };
   const pct = (cur - prev) / prev;
   if (Math.abs(pct) < 0.005) return { text: 'oförändrat mot föregående period', color: COLORS.flat };
-  return { text: `${pct > 0 ? '+' : '−'}${Math.round(Math.abs(pct) * 100)} % mot föregående period`, color: pct > 0 ? COLORS.up : COLORS.down };
+  return { text: `${pct > 0 ? '▲ +' : '▼ −'}${Math.round(Math.abs(pct) * 100)} % mot föregående`, color: pct > 0 ? COLORS.up : COLORS.down };
 }
 
 function ctrChange(cur, prev, comparable = true) {
@@ -97,11 +97,11 @@ function ctrChange(cur, prev, comparable = true) {
   if (cur == null || prev == null) return { text: 'ingen jämförelse', color: COLORS.flat };
   const diff = (cur - prev) * 100;
   if (Math.abs(diff) < 0.05) return { text: 'oförändrad mot föregående period', color: COLORS.flat };
-  return { text: `${diff > 0 ? '+' : '−'}${df.format(Math.abs(diff))} procentenheter`, color: diff > 0 ? COLORS.up : COLORS.down };
+  return { text: `${diff > 0 ? '▲ +' : '▼ −'}${df.format(Math.abs(diff))} p.e.`, color: diff > 0 ? COLORS.up : COLORS.down };
 }
 
-function sparkline(values, color) {
-  const w = 96; const h = 34; const max = Math.max(1, ...values);
+function sparkline(values, color, w = 96, h = 34) {
+  const max = Math.max(1, ...values);
   const step = values.length > 1 ? (w - 4) / (values.length - 1) : 0;
   const pts = values.map((v, i) => `${(2 + i * step).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`).join(' ');
   const ns = 'http://www.w3.org/2000/svg';
@@ -109,7 +109,7 @@ function sparkline(values, color) {
   svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   svg.setAttribute('aria-hidden', 'true');
   const line = document.createElementNS(ns, 'polyline');
-  line.setAttribute('points', pts); line.setAttribute('fill', 'none'); line.setAttribute('stroke', color);
+  line.setAttribute('points', pts); line.setAttribute('fill', 'none'); line.style.stroke = color;
   line.setAttribute('stroke-width', '2'); line.setAttribute('stroke-linecap', 'round'); line.setAttribute('stroke-linejoin', 'round');
   svg.append(line);
   return svg;
@@ -121,18 +121,50 @@ function showNotice(text) {
   n.hidden = false; n.textContent = text;
 }
 
+const fmtTime = (iso) => new Date(iso).toLocaleString('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function nextMonday() {
+  const d = new Date(); d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7));
+  return d.toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function renderStatus(o, stale) {
+  const st = o.status ?? {};
+  const rows = [
+    ['Senaste synk', o.lastSync?.finished_at ? fmtTime(o.lastSync.finished_at) : 'ingen än'],
+    ['Data t.o.m.', o.through ? fmtDate(o.through) : '–'],
+    ['Sajter med data senaste dagen', `${nf.format(st.sitesWithLatestDay ?? 0)} / ${nf.format(st.activeSites ?? 0)}`],
+    ['Dagar kvar att hämta', nf.format(o.lastSync?.days_left ?? 0)],
+    ['Nästa analys', nextMonday()],
+  ];
+  const list = $('status'); list.replaceChildren();
+  for (const [k, v] of rows) list.append(el('div', { class: 'status-row' }, el('dt', {}, k), el('dd', {}, v)));
+  const used = st.writesToday ?? 0; const budget = st.writeBudget ?? 80000;
+  const pctUsed = Math.min(100, Math.round((used / budget) * 100));
+  list.append(el('div', {},
+    el('div', { class: 'status-row' }, el('dt', {}, 'D1-skrivningar i dag'), el('dd', {}, `${nf.format(used)} / ${nf.format(budget)}`)),
+    el('div', { class: 'meter', role: 'img', 'aria-label': `${pctUsed} procent av dagens skrivbudget` }, el('span', { style: `width:${Math.max(pctUsed, 1)}%` }))));
+  const ok = !stale && !(o.lastSync?.errors > 0);
+  $('status-ok').textContent = ok ? '● allt ok' : '● kontrollera';
+  $('status-ok').style.color = ok ? 'var(--up)' : 'var(--down)';
+}
+
 function renderMeta(o) {
-  const parts = [];
-  if (o.through) parts.push(`Data t.o.m. ${fmtDate(o.through)}`);
+  $('through').textContent = o.through ? `${o.days}D · T.O.M. ${fmtDate(o.through).toUpperCase()}` : '';
+  const pill = $('sync-pill');
   if (o.lastSync?.finished_at) {
     const t = new Date(o.lastSync.finished_at);
-    parts.push(`senaste synk ${t.toLocaleString('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+    pill.hidden = false;
+    pill.textContent = `SYNK ${t.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}`;
   }
-  $('through').textContent = parts.join(' · ');
 
   // Alarm from the plan: warn when the nightly sync is more than two days old.
   const age = o.lastSync?.finished_at ? Date.now() - Date.parse(o.lastSync.finished_at) : Infinity;
-  if (age > 2 * 86_400_000) {
+  const stale = age > 2 * 86_400_000;
+  pill.classList.toggle('is-warn', stale || o.lastSync?.errors > 0);
+  renderStatus(o, stale);
+  if (stale) {
     showNotice('Senaste synken är mer än två dygn gammal. GitHub kan ha stängt av det schemalagda jobbet: öppna Actions i repot och kör sync manuellt.');
   } else if (o.lastSync?.errors > 0) {
     showNotice(`Senaste synken hade ${o.lastSync.errors} fel. Detaljerna finns i sync_log i databasen, och dagarna hämtas igen nästa natt.`);
@@ -143,22 +175,25 @@ function renderKpis(o) {
   const box = $('kpis'); box.replaceChildren();
   if (!o.totals) { box.append(el('div', { class: 'empty' }, 'Ingen data ännu.')); return; }
   const c = o.totals.current; const p = o.totals.previous; const cmp = o.totals.comparable;
+  const sum = (key) => o.sites.reduce((acc, s) => s[key].map((v, i) => (acc[i] ?? 0) + v), []);
   const items = [
-    ['Klick', nf.format(c.clicks), change(c.clicks, p.clicks, { comparable: cmp })],
-    ['Visningar', nf.format(c.impressions), change(c.impressions, p.impressions, { comparable: cmp })],
+    ['Klick', nf.format(c.clicks), change(c.clicks, p.clicks, { comparable: cmp }), sum('daily')],
+    ['Visningar', nf.format(c.impressions), change(c.impressions, p.impressions, { comparable: cmp }), sum('dailyImpressions')],
     ['CTR', fmtCtr(c.ctr), ctrChange(c.ctr, p.ctr, cmp)],
     ['Snittposition', fmtPos(c.position), change(c.position, p.position, { lowerIsBetter: true, asPoints: true, comparable: cmp })],
   ];
   if (state.findings?.analysis) {
     const f = state.findings;
     items.push(['Öppna åtgärder', nf.format(f.total), { text: `vecka ${f.analysis.week.split('-W')[1]}`, color: COLORS.flat }]);
-    items.push(['Möjliga extra klick per månad', `+${nf.format(f.totalValue)}`, { text: 'om alla åtgärder genomförs', color: COLORS.flat }]);
+    items.push(['Möjliga klick/mån', `+${nf.format(f.totalValue)}`, { text: 'om alla genomförs', color: COLORS.flat }, null, true]);
   }
-  for (const [label, value, ch] of items) {
+  for (const [label, value, ch, series, accent] of items) {
     box.append(el('div', { class: 'kpi' },
       el('div', { class: 'kpi-label' }, label),
-      el('div', { class: 'kpi-value num' }, value),
-      el('div', { class: 'kpi-note', style: `color:${ch.color}` }, ch.text)));
+      el('div', { class: `kpi-value num${accent ? ' is-accent' : ''}` }, value),
+      el('div', { class: 'kpi-foot' },
+        el('span', { class: 'kpi-note', style: `color:${ch.color}`, title: 'mot föregående period' }, ch.text.replace(' mot föregående', '')),
+        ...(series && series.some((v) => v > 0) ? [sparkline(series, 'var(--accent)', 64, 22)] : []))));
   }
 }
 
@@ -175,19 +210,17 @@ function renderSites(o) {
     const ch = s.impressions === 0 ? change(0, 0) : change(s.clicks, s.prevClicks, { comparable: s.comparable });
     const hasClicks = s.daily.some((v) => v > 0);
     const series = hasClicks ? s.daily : s.dailyImpressions;
+    const trend = s.impressions === 0 ? '–' : !s.comparable ? 'ny' : ch.text.split(' mot ')[0];
+    const count = openCount(s.id);
     box.append(el('button', {
       type: 'button', class: 'site', 'aria-label': `Visa sidor för ${s.name}`,
       onclick: () => { state.site = String(s.id); $('site').value = state.site; loadTable(); $('utforska').scrollIntoView({ behavior: 'smooth' }); },
     },
-    el('div', { class: 'site-row' },
-      el('span', { class: 'site-name' }, s.name),
-      el('span', { class: 'muted small' }, openCount(s.id) ? `${openCount(s.id)} åtgärder` : '')),
-    el('div', { class: 'site-row' },
-      el('div', { class: 'site-clicks' },
-        el('span', { class: 'num' }, nf.format(s.clicks)),
-        el('span', { class: 'muted small' }, `klick · ${nf.format(s.impressions)} visningar`)),
-      sparkline(series, ch.color)),
-    el('div', { class: 'site-trend', style: `color:${ch.color}` }, ch.text)));
+    el('span', { class: 'site-name', title: s.name }, s.name),
+    ...(count ? [el('span', { class: 'site-count' }, `${count} åtg`)] : []),
+    sparkline(series, s.impressions === 0 ? 'var(--flat)' : ch.color, 56, 22),
+    el('span', { class: 'site-clicks' }, nf.format(s.clicks)),
+    el('span', { class: 'site-trend', style: `color:${s.comparable ? ch.color : 'var(--flat)'}` }, trend)));
   }
 }
 
@@ -299,7 +332,7 @@ function renderFindings() {
       el('div', { class: 'action-body' },
         el('div', { class: 'action-tags' },
           el('span', { class: 'chip' }, TYPE_LABEL[item.type] ?? item.type),
-          el('span', { class: 'muted' }, item.site),
+          el('span', { class: 'action-site' }, item.site),
           el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
         el('div', { class: 'action-title' }, d.title),
         el('div', { class: 'action-text' }, d.text),
