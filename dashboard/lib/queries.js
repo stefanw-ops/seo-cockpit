@@ -264,6 +264,20 @@ export async function undoDone(db, id) {
   const r = await db.prepare("UPDATE findings SET status = 'open' WHERE id = ? AND status = 'done'").bind(id).run();
   if (!(r.meta?.changes > 0)) return { ok: false, error: 'Inget att ångra' };
   await db.prepare('DELETE FROM actions WHERE finding_id = ? AND measured_at IS NULL').bind(id).run();
+
+  // A finding from an earlier week would stay invisible: the list shows this
+  // week's analysis, which skipped the query while it was marked done. Move it
+  // into this week, unless this week already has the same suggestion.
+  const metaRow = await db.prepare("SELECT value FROM meta WHERE key = 'analysis'").first();
+  const week = metaRow ? JSON.parse(metaRow.value).week : null;
+  if (week) {
+    await db.prepare(
+      `UPDATE findings SET week = ? WHERE id = ? AND week <> ? AND NOT EXISTS (
+         SELECT 1 FROM findings o WHERE o.week = ? AND o.status = 'open' AND o.id <> findings.id
+           AND o.site_id = findings.site_id AND o.type = findings.type
+           AND o.query_id IS findings.query_id AND o.page_id IS findings.page_id)`,
+    ).bind(week, id, week, week).run();
+  }
   return { ok: true, id };
 }
 

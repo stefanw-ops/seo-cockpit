@@ -502,7 +502,7 @@ function undoFollowupButton(i) {
     b.disabled = true; b.textContent = 'Ångrar…';
     try {
       await post('/api/finding-undo', { id: i.findingId });
-      toast(`Ångrat: ”${i.query ?? ''}” är öppen igen och syns i åtgärdslistan om den hör till veckans analys.`);
+      toast(`Ångrat: ”${i.query ?? ''}” är tillbaka i åtgärdslistan.`);
       await loadFindings(); loadFollowup();
       if (state.overview) { renderKpis(state.overview); renderSites(state.overview); }
     } catch (e) {
