@@ -151,3 +151,22 @@ test('follow-up API: measured and waiting actions with a summary; measured canno
   assert.equal(raw.prepare('SELECT status FROM findings WHERE id = 5').get().status, 'done', 'finding untouched');
   assert.equal((await undoDone(binding, 6)).ok, true, 'a waiting action can still be undone');
 });
+
+test('undo of an action from an earlier week puts it back in this week\'s list', { skip }, async () => {
+  const { undoDone, findings } = await import('../dashboard/lib/queries.js');
+  const { raw, binding } = await setup();
+  raw.exec(`INSERT INTO meta (key, value) VALUES ('analysis', '{"week":"2026-W49","from":"2026-11-01","to":"2026-11-28"}')`);
+  raw.exec(`INSERT INTO findings (id, site_id, week, type, page_id, query_id, value_clicks, evidence, status)
+    VALUES (7, 1, '2026-W48', 'low_ctr', 2, 1, 4, '{}', 'done')`);
+  raw.exec(`INSERT INTO actions (finding_id, site_id, page_id, description, done_at) VALUES (7, 1, 2, 'low_ctr', '2026-11-27T08:00:00Z')`);
+
+  assert.equal((await undoDone(binding, 7)).ok, true);
+  const list = await findings(binding);
+  assert.deepEqual(list.items.map((i) => i.id), [7], 'shown in this week\'s list');
+
+  // If this week already suggests the same thing, the old one is not duplicated.
+  raw.exec(`INSERT INTO findings (id, site_id, week, type, page_id, query_id, value_clicks, evidence, status)
+    VALUES (8, 1, '2026-W48', 'near_top3', 1, 1, 9, '{}', 'done'), (9, 1, '2026-W49', 'near_top3', 1, 1, 11, '{}', 'open')`);
+  assert.equal((await undoDone(binding, 8)).ok, true);
+  assert.deepEqual((await findings(binding)).items.map((i) => i.id), [9, 7]);
+});
