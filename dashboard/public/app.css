@@ -115,6 +115,21 @@ h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 700; 
 .group-head span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .group-head .accent { color: var(--accent); }
 
+/* Follow-up */
+.followup-kpis .kpi { min-height: 96px; }
+.action-gain .num.is-up { color: var(--up); text-shadow: none; }
+.action-gain .num.is-down { color: var(--down); text-shadow: none; }
+.action-gain .num.is-flat, .action-gain .num.is-wait { color: var(--flat); text-shadow: none; }
+.action-gain .num.is-wait { font-size: 18px; }
+.chip.is-up { border-color: var(--up); color: var(--up); }
+.chip.is-down { border-color: var(--down); color: var(--down); }
+.chip.is-flat, .chip.is-wait { border-color: var(--line-strong); color: var(--muted); }
+.compare { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+.compare th, .compare td { padding: 6px 8px; border-bottom: 1px solid var(--line-soft); text-align: right; white-space: nowrap; }
+.compare th:first-child, .compare td:first-child { text-align: left; color: var(--muted); }
+.compare thead th { color: var(--muted); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; font-size: 11px; }
+.compare-box { overflow-x: auto; }
+
 /* Sites list */
 .site-list { padding: 4px 16px; }
 .site { display: flex; align-items: center; gap: 10px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line-soft); background: none; width: 100%; min-height: 48px; text-align: left; cursor: pointer; color: var(--ink); }

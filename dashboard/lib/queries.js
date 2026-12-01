@@ -1,5 +1,7 @@
-// Read-only queries for the dashboard. `db` is the D1 binding (env.DB).
-// The API never writes: every statement here is a SELECT.
+// Queries for the dashboard. `db` is the D1 binding (env.DB).
+// Everything is a SELECT except markDone and undoDone at the end.
+
+import { judge, afterPeriod, MEASURE_DELAY_DAYS } from './effect.js';
 
 const DAY = 86_400_000;
 const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
@@ -255,9 +257,70 @@ export async function markDone(db, id, now = new Date()) {
 }
 
 // Undo a mark made by mistake: the finding is open again and its log row goes.
+// Not after the effect has been measured: then the action is history.
 export async function undoDone(db, id) {
+  const measured = await db.prepare('SELECT 1 AS x FROM actions WHERE finding_id = ? AND measured_at IS NOT NULL').bind(id).first();
+  if (measured) return { ok: false, error: 'Effekten är redan mätt och kan inte ångras' };
   const r = await db.prepare("UPDATE findings SET status = 'open' WHERE id = ? AND status = 'done'").bind(id).run();
   if (!(r.meta?.changes > 0)) return { ok: false, error: 'Inget att ångra' };
   await db.prepare('DELETE FROM actions WHERE finding_id = ? AND measured_at IS NULL').bind(id).run();
   return { ok: true, id };
+}
+
+// --- Follow-up: every action marked done, measured or waiting --------------
+
+// Actions newest first, each judged if measured, otherwise with the date it
+// is expected to be measured. `value` is what the analysis estimated, so the
+// estimate can be compared with what happened.
+export async function followup(db) {
+  const { results } = await db.prepare(
+    `SELECT a.id, a.finding_id, a.site_id, a.done_at, a.baseline, a.measured_at, a.effect,
+       f.type, f.value_clicks, f.evidence, s.label, s.property, p.url, q.query
+     FROM actions a
+     JOIN sites s ON s.id = a.site_id
+     LEFT JOIN findings f ON f.id = a.finding_id
+     LEFT JOIN pages p ON p.id = a.page_id
+     LEFT JOIN queries q ON q.id = f.query_id
+     ORDER BY a.done_at DESC LIMIT 300`,
+  ).all();
+
+  const items = results.map((r) => {
+    const baseline = r.baseline ? JSON.parse(r.baseline) : null;
+    const effect = r.effect ? JSON.parse(r.effect) : null;
+    const after = afterPeriod(r.done_at);
+    const evidence = r.evidence ? JSON.parse(r.evidence) : {};
+    return {
+      id: r.id,
+      findingId: r.finding_id,
+      type: r.type,
+      value: r.value_clicks,
+      siteId: r.site_id,
+      site: r.label || siteName(r.property),
+      page: r.url ?? evidence.hub_url ?? null,
+      query: r.query,
+      doneAt: r.done_at,
+      baseline,
+      after,
+      measureFrom: addDays(after.to, MEASURE_DELAY_DAYS),
+      measuredAt: r.measured_at,
+      effect,
+      result: effect ? judge(baseline, effect) : null,
+    };
+  });
+
+  const measured = items.filter((i) => i.result);
+  const judged = measured.filter((i) => i.result.level);
+  return {
+    items,
+    summary: {
+      done: items.length,
+      measured: measured.length,
+      waiting: items.length - measured.length,
+      up: judged.filter((i) => i.result.verdict === 'up').length,
+      flat: judged.filter((i) => i.result.verdict === 'flat').length,
+      down: judged.filter((i) => i.result.verdict === 'down').length,
+      netPerMonth: Math.round(judged.reduce((a, i) => a + i.result.netPerMonth, 0)),
+      estimatedPerMonth: Math.round(judged.reduce((a, i) => a + (i.value ?? 0), 0)),
+    },
+  };
 }

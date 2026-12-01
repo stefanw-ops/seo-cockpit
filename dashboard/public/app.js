@@ -8,7 +8,7 @@ const pf = new Intl.NumberFormat('sv-SE', { style: 'percent', minimumFractionDig
 const df = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const COLORS = { up: 'var(--up)', down: 'var(--down)', flat: 'var(--flat)' };
 
-const state = { days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [], findings: null, showAll: false, actionSort: 'value', actionSite: '' };
+const state = { followup: null, days: 28, kind: 'pages', site: '', q: '', sort: 'clicks', dir: -1, rows: [], findings: null, showAll: false, actionSort: 'value', actionSite: '' };
 
 const $ = (id) => document.getElementById(id);
 function el(tag, attrs = {}, ...children) {
@@ -329,6 +329,7 @@ function refreshAfterChange() {
   f.totalValue = Math.round(f.items.reduce((a, i) => a + i.value, 0));
   renderFindings();
   if (state.overview) { renderKpis(state.overview); renderSites(state.overview); }
+  loadFollowup();
 }
 
 let toastTimer;
@@ -427,6 +428,126 @@ function actionCard(item) {
       promptControls(item)));
 }
 
+
+// --- Follow-up ---------------------------------------------------------------
+const VERDICT = {
+  up: { label: 'Bättre', cls: 'is-up' },
+  flat: { label: 'Ingen tydlig effekt', cls: 'is-flat' },
+  down: { label: 'Sämre', cls: 'is-down' },
+  unknown: { label: 'Kan inte bedömas', cls: 'is-flat' },
+};
+const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${nf.format(Math.abs(Math.round(v)))}`;
+const pctSigned = (v) => `${v >= 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)} %`;
+const fmtDay = (iso) => fmtDate(String(iso).slice(0, 10));
+
+function compareTable(baseline, effect) {
+  const rows = [['Sökfrågan', baseline?.query, effect?.query], ['Sidan', baseline?.page, effect?.page]]
+    .filter(([, b, a]) => b || a);
+  if (!rows.length) return null;
+  const arrow = (b, a, f) => `${b == null ? '–' : f(b)} → ${a == null ? '–' : f(a)}`;
+  const n = (v) => nf.format(v);
+  return el('div', { class: 'compare-box' }, el('table', { class: 'compare' },
+    el('thead', {}, el('tr', {}, el('th', {}, ''), el('th', {}, 'Klick'), el('th', {}, 'Visningar'), el('th', {}, 'Position'))),
+    el('tbody', {}, ...rows.map(([label, b, a]) => el('tr', {},
+      el('td', {}, label),
+      el('td', {}, arrow(b?.clicks, a?.clicks, n)),
+      el('td', {}, arrow(b?.impressions, a?.impressions, n)),
+      el('td', {}, arrow(b?.position, a?.position, fmtPos)))))));
+}
+
+function followupCard(i) {
+  const r = i.result;
+  const v = r ? VERDICT[r.verdict] : { label: `Mäts ${fmtDate(i.measureFrom)}`, cls: 'is-wait' };
+  const target = i.query ? `”${i.query}”` : (i.page ? pathOf(i.page) : 'Åtgärd');
+  const before = i.baseline?.period;
+  const estimate = i.value != null ? ` Analysen uppskattade +${nf.format(Math.round(i.value))} klick/mån.` : '';
+
+  let gain; let text; let extra = [];
+  if (r && r.level) {
+    gain = el('span', { class: `num ${v.cls}` }, signed(r.netPerMonth));
+    const what = r.level === 'query' ? 'Sökfrågan' : 'Sidan';
+    const site = r.siteChange == null
+      ? 'Resten av sajten har för lite trafik för att rensa bort säsong, så jämförelsen är rak.'
+      : `Resten av sajten ändrades ${pctSigned(r.siteChange)}, så utan åtgärden hade cirka ${nf.format(Math.round(r.expected))} klick väntats.`;
+    text = `${what} fick ${nf.format(r.after.clicks)} klick de fyra veckorna efter mot ${nf.format(r.before.clicks)} före. ${site}${estimate}`;
+    extra = [compareTable(i.baseline, i.effect),
+      el('div', { class: 'action-evidence' }, `Före ${fmtDate(before?.from)}–${fmtDate(before?.to)}, efter ${fmtDate(i.effect.period.from)}–${fmtDate(i.effect.period.to)}. Mätt ${fmtDay(i.measuredAt)}.`)];
+  } else if (r) {
+    gain = el('span', { class: 'num is-flat' }, '–');
+    text = 'Ingen baslinje sparades när åtgärden markerades klar, så effekten kan inte räknas.';
+    extra = [compareTable(i.baseline, i.effect)];
+  } else {
+    gain = el('span', { class: 'num is-wait' }, 'väntar');
+    text = `Mäts omkring ${fmtDate(i.measureFrom)}, när det finns slutgiltig data för ${fmtDate(i.after.from)}–${fmtDate(i.after.to)}.${estimate}`;
+    extra = [compareTable(i.baseline, null)];
+    if (i.findingId) extra.push(el('div', { class: 'prompt-actions' }, undoFollowupButton(i)));
+  }
+
+  return el('article', { class: 'action' },
+    el('div', { class: 'action-gain' }, gain, el('span', { class: 'muted small' }, r?.level ? 'klick/mån' : '')),
+    el('div', { class: 'action-body' },
+      el('div', { class: 'action-tags' },
+        el('span', { class: `chip ${v.cls}` }, v.label),
+        el('span', { class: 'action-site' }, `${TYPE_LABEL[i.type] ?? 'Åtgärd'} · ${i.site}`),
+        el('span', { class: 'action-page', title: i.page ?? '' }, i.page ? pathOf(i.page) : ''),
+        el('span', { class: 'action-page' }, `klar ${fmtDay(i.doneAt)}`)),
+      el('div', { class: 'action-title' }, target),
+      el('div', { class: 'action-text' }, text),
+      ...extra.filter(Boolean)));
+}
+
+function undoFollowupButton(i) {
+  const b = el('button', { type: 'button', class: 'ghost' }, 'Ångra klar');
+  b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Ångrar…';
+    try {
+      await post('/api/finding-undo', { id: i.findingId });
+      toast(`Ångrat: ”${i.query ?? ''}” är öppen igen och syns i åtgärdslistan om den hör till veckans analys.`);
+      await loadFindings(); loadFollowup();
+      if (state.overview) { renderKpis(state.overview); renderSites(state.overview); }
+    } catch (e) {
+      if (e instanceof AuthError) { showLogin(); return; }
+      b.disabled = false; b.textContent = 'Ångra klar';
+      toast(`Kunde inte ångra: ${e.message}`);
+    }
+  });
+  return b;
+}
+
+function renderFollowup() {
+  const box = $('followup'); const sum = $('followup-summary');
+  box.replaceChildren(); sum.replaceChildren();
+  const f = state.followup;
+  if (!f) { box.append(el('div', { class: 'empty' }, 'Kunde inte hämta uppföljningen.')); return; }
+  if (!f.items.length) {
+    box.append(el('div', { class: 'empty' }, 'Inga åtgärder är markerade klara än. Markera en åtgärd som klar när ändringen är publicerad, så mäts effekten fyra veckor senare.'));
+    return;
+  }
+  const s = f.summary;
+  const kpis = [
+    ['Genomförda', nf.format(s.done), `${nf.format(s.waiting)} väntar på mätning`],
+    ['Bättre / oklar / sämre', `${s.up} / ${s.flat} / ${s.down}`, `av ${nf.format(s.measured)} mätta`],
+    ['Effekt klick/mån', s.measured ? signed(s.netPerMonth) : '–', s.measured ? `uppskattat +${nf.format(s.estimatedPerMonth)}` : 'ingen mätt än', true],
+  ];
+  for (const [label, value, note, accent] of kpis) {
+    sum.append(el('div', { class: 'kpi' },
+      el('div', { class: 'kpi-label' }, label),
+      el('div', { class: `kpi-value num${accent && s.netPerMonth > 0 ? ' is-accent' : ''}` }, value),
+      el('div', { class: 'kpi-foot' }, el('span', { class: 'kpi-note', style: 'color:var(--flat)' }, note))));
+  }
+  // Measured first (newest measurement first), then waiting (soonest first).
+  const measured = f.items.filter((i) => i.result).sort((a, b) => String(b.measuredAt).localeCompare(String(a.measuredAt)));
+  const waiting = f.items.filter((i) => !i.result).sort((a, b) => a.measureFrom.localeCompare(b.measureFrom));
+  for (const i of [...measured, ...waiting]) box.append(followupCard(i));
+}
+
+async function loadFollowup() {
+  try { state.followup = await api('/api/followup'); } catch (e) {
+    if (e instanceof AuthError) { showLogin(); return; }
+    state.followup = null;
+  }
+  renderFollowup();
+}
 
 const COLUMNS = {
   pages: [['site', 'Sajt'], ['text', 'Sida'], ['clicks', 'Klick', 'r'], ['impressions', 'Visningar', 'r'], ['ctr', 'CTR', 'r'], ['position', 'Position', 'r']],
@@ -528,7 +649,7 @@ async function loadFindings() {
 
 async function start() {
   try { await loadFindings(); } catch { showLogin(); return; }
-  if (await loadOverview()) loadTable();
+  if (await loadOverview()) { loadTable(); loadFollowup(); }
 }
 
 function init() {
