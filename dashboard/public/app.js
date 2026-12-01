@@ -308,10 +308,10 @@ function promptControls(item) {
       box.hidden = false; area.value = '';
     } finally { open.disabled = false; }
   });
-  return el('div', { class: 'prompt' }, el('div', { class: 'prompt-actions' }, open, doneButton(item)), box);
+  return el('div', { class: 'prompt' }, el('div', { class: 'prompt-actions' }, open, doneButton(item), dismissButton(item)), box);
 }
 
-// --- Marking done ------------------------------------------------------------
+// --- Marking done and removing --------------------------------------------------
 async function post(path, body) {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin',
@@ -343,19 +343,21 @@ function toast(text, undo) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 10_000);
 }
 
-function doneButton(item) {
-  const b = el('button', { type: 'button', class: 'ghost' }, 'Markera klar');
+// Shared by "Markera klar" and "Ta bort": the finding leaves the list at once
+// and the toast offers to undo it for ten seconds.
+function handleButton(item, { label, path, undoPath, message, failure }) {
+  const b = el('button', { type: 'button', class: 'ghost' }, label);
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = 'Sparar…';
     try {
-      await post('/api/finding-done', { id: item.id });
+      await post(path, { id: item.id });
       const items = state.findings.items;
       const at = items.findIndex((i) => i.id === item.id);
       if (at >= 0) items.splice(at, 1);
       refreshAfterChange();
-      toast(`Klar: ”${item.query}” på ${item.site}. Läget före ändringen är sparat.`, async () => {
+      toast(message, async () => {
         try {
-          await post('/api/finding-undo', { id: item.id });
+          await post(undoPath, { id: item.id });
           state.findings.items.splice(Math.min(at, state.findings.items.length), 0, item);
           refreshAfterChange();
           toast(`Ångrat: ”${item.query}” är tillbaka i listan.`);
@@ -363,11 +365,27 @@ function doneButton(item) {
       });
     } catch (e) {
       if (e instanceof AuthError) { showLogin(); return; }
-      b.disabled = false; b.textContent = 'Markera klar';
-      toast(`Kunde inte markera: ${e.message}`);
+      b.disabled = false; b.textContent = label;
+      toast(`${failure}: ${e.message}`);
     }
   });
   return b;
+}
+
+function doneButton(item) {
+  return handleButton(item, {
+    label: 'Markera klar', path: '/api/finding-done', undoPath: '/api/finding-undo',
+    message: `Klar: ”${item.query}” på ${item.site}. Läget före ändringen är sparat.`,
+    failure: 'Kunde inte markera',
+  });
+}
+
+function dismissButton(item) {
+  return handleButton(item, {
+    label: 'Ta bort', path: '/api/finding-dismiss', undoPath: '/api/finding-undismiss',
+    message: `Borttagen: ”${item.query}” på ${item.site} föreslås inte igen.`,
+    failure: 'Kunde inte ta bort',
+  });
 }
 
 function renderFindings() {

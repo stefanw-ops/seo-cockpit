@@ -1,5 +1,6 @@
 // Queries for the dashboard. `db` is the D1 binding (env.DB).
-// Everything is a SELECT except markDone and undoDone at the end.
+// Everything is a SELECT except the writes at the end: markDone, undoDone,
+// dismiss and undoDismiss.
 
 import { judge, afterPeriod, MEASURE_DELAY_DAYS } from './effect.js';
 
@@ -265,19 +266,39 @@ export async function undoDone(db, id) {
   if (!(r.meta?.changes > 0)) return { ok: false, error: 'Inget att ångra' };
   await db.prepare('DELETE FROM actions WHERE finding_id = ? AND measured_at IS NULL').bind(id).run();
 
-  // A finding from an earlier week would stay invisible: the list shows this
-  // week's analysis, which skipped the query while it was marked done. Move it
-  // into this week, unless this week already has the same suggestion.
+  await moveToCurrentWeek(db, id);
+  return { ok: true, id };
+}
+
+// A finding from an earlier week would stay invisible when reopened: the list
+// shows this week's analysis, which skipped the query while it was handled.
+// Move it into this week, unless this week already has the same suggestion.
+async function moveToCurrentWeek(db, id) {
   const metaRow = await db.prepare("SELECT value FROM meta WHERE key = 'analysis'").first();
   const week = metaRow ? JSON.parse(metaRow.value).week : null;
-  if (week) {
-    await db.prepare(
-      `UPDATE findings SET week = ? WHERE id = ? AND week <> ? AND NOT EXISTS (
-         SELECT 1 FROM findings o WHERE o.week = ? AND o.status = 'open' AND o.id <> findings.id
-           AND o.site_id = findings.site_id AND o.type = findings.type
-           AND o.query_id IS findings.query_id AND o.page_id IS findings.page_id)`,
-    ).bind(week, id, week, week).run();
-  }
+  if (!week) return;
+  await db.prepare(
+    `UPDATE findings SET week = ? WHERE id = ? AND week <> ? AND NOT EXISTS (
+       SELECT 1 FROM findings o WHERE o.week = ? AND o.status = 'open' AND o.id <> findings.id
+         AND o.site_id = findings.site_id AND o.type = findings.type
+         AND o.query_id IS findings.query_id AND o.page_id IS findings.page_id)`,
+  ).bind(week, id, week, week).run();
+}
+
+// --- Removing a suggestion ------------------------------------------------------
+
+// "Ta bort": the suggestion is not relevant. It leaves the list, nothing is
+// measured, and the analysis stops suggesting that query for that site.
+export async function dismiss(db, id) {
+  const r = await db.prepare("UPDATE findings SET status = 'dismissed' WHERE id = ? AND status = 'open'").bind(id).run();
+  if (!(r.meta?.changes > 0)) return { ok: false, error: 'Åtgärden finns inte eller är redan hanterad' };
+  return { ok: true, id };
+}
+
+export async function undoDismiss(db, id) {
+  const r = await db.prepare("UPDATE findings SET status = 'open' WHERE id = ? AND status = 'dismissed'").bind(id).run();
+  if (!(r.meta?.changes > 0)) return { ok: false, error: 'Inget att ångra' };
+  await moveToCurrentWeek(db, id);
   return { ok: true, id };
 }
 
