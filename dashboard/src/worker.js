@@ -3,12 +3,13 @@
 // Static files in public/ are served by Cloudflare directly. Requests to
 // /api/* reach this Worker. Data is only served to a signed-in browser:
 // either a password session (LOGIN_PASSWORD) or, if configured later, a
-// Cloudflare Access login. The database is read, except for two writes:
-// marking an action done and undoing that (POST, signed in, same origin).
+// Cloudflare Access login. The database is read, except for the writes that
+// mark an action done or remove a suggestion, and undo either (POST, signed
+// in, same origin).
 
 import { verifyAccess } from '../lib/auth.js';
 import { verifySession, passwordMatches, sessionCookie, clearCookie, loginConfigured } from '../lib/session.js';
-import { overview, table, findings, findingContext, markDone, undoDone, followup } from '../lib/queries.js';
+import { overview, table, findings, findingContext, markDone, undoDone, dismiss, undoDismiss, followup } from '../lib/queries.js';
 import { parseDays, parseTableParams } from '../lib/params.js';
 
 const json = (status, body, extra = {}) => new Response(body === null ? null : JSON.stringify(body), {
@@ -31,6 +32,8 @@ const READ_ROUTES = {
 const WRITE_ROUTES = {
   '/api/finding-done': (db, id) => markDone(db, id),
   '/api/finding-undo': (db, id) => undoDone(db, id),
+  '/api/finding-dismiss': (db, id) => dismiss(db, id),
+  '/api/finding-undismiss': (db, id) => undoDismiss(db, id),
 };
 
 // Requests that change state must come from this site itself.

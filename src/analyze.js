@@ -361,6 +361,11 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     `SELECT f.site_id, f.query_id FROM actions a JOIN findings f ON f.id = a.finding_id WHERE a.done_at >= ?`, [since],
   );
   const quiet = new Set(doneRows.map((r) => `${r.site_id}:${r.query_id}`));
+  // Queries someone removed as not relevant are never suggested again.
+  const { rows: dismissedRows } = await db.query(
+    "SELECT DISTINCT site_id, query_id FROM findings WHERE status = 'dismissed'",
+  );
+  for (const r of dismissedRows) quiet.add(`${r.site_id}:${r.query_id}`);
   const findings = findOpportunities(queries.filter((q) => !quiet.has(`${q.site_id}:${q.query_id}`)), curves, s);
 
   // Replace this week's open findings; findings someone has acted on stay.

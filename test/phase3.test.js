@@ -237,3 +237,13 @@ test('a query marked done is not suggested again for eight weeks', { skip }, asy
   db.raw.prepare('UPDATE actions SET done_at = ?').run(new Date(Date.now() - 60 * 86_400_000).toISOString());
   assert.equal((await runAnalysis(db, { week: '2026-W50' })).findings.length, 1);
 });
+
+test('a removed suggestion is not suggested again, and comes back if the removal is undone', { skip }, async () => {
+  const db = await seeded();
+  assert.equal((await runAnalysis(db, { week: '2026-W48' })).findings.length, 1);
+  db.raw.exec("UPDATE findings SET status = 'dismissed'");
+  assert.equal((await runAnalysis(db, { week: '2026-W49' })).findings.length, 0);
+  assert.equal((await runAnalysis(db, { week: '2026-W60' })).findings.length, 0, 'no quiet period: removed for good');
+  db.raw.exec("UPDATE findings SET status = 'open'");
+  assert.equal((await runAnalysis(db, { week: '2026-W61' })).findings.length, 1);
+});

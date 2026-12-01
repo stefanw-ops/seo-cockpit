@@ -387,3 +387,34 @@ test('write routes: POST only, same origin, signed in, numeric id', { skip }, as
   assert.equal(ok.status, 200);
   assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'done');
 });
+
+// --- removing suggestions ---------------------------------------------------------
+test('dismiss: status dismissed, nothing to measure, undo restores', { skip }, async () => {
+  const { dismiss, undoDismiss, findings } = await import('../dashboard/lib/queries.js');
+  const db = await withFinding();
+  await db.prepare(`INSERT INTO meta (key, value) VALUES ('analysis', '{"week":"2026-W48"}')`).bind().run();
+  assert.equal((await dismiss(db, 5)).ok, true);
+  assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'dismissed');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM actions').first()).n, 0);
+  assert.equal((await findings(db)).items.length, 0);
+  assert.equal((await dismiss(db, 5)).ok, false, 'twice');
+  assert.equal((await undoDismiss(db, 5)).ok, true);
+  assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'open');
+  assert.equal((await undoDismiss(db, 5)).ok, false, 'nothing to undo');
+});
+
+test('dismiss route: same rules as the other writes', { skip }, async () => {
+  const db = await withFinding();
+  const env2 = { LOGIN_PASSWORD: PW, DB: db };
+  const cookie = (await handleApi(loginReq(PW), env2)).headers.get('set-cookie').split(';')[0];
+  const post = (path, { origin = 'https://x', withCookie: c = true } = {}) => handleApi(new Request(`https://x${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}), ...(c ? { cookie } : {}) },
+    body: JSON.stringify({ id: 5 }),
+  }), env2);
+  assert.equal((await post('/api/finding-dismiss', { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post('/api/finding-dismiss', { withCookie: false })).status, 401);
+  assert.equal((await post('/api/finding-dismiss')).status, 200);
+  assert.equal((await post('/api/finding-dismiss')).status, 409);
+  assert.equal((await post('/api/finding-undismiss')).status, 200);
+  assert.equal((await db.prepare('SELECT status FROM findings WHERE id = 5').first()).status, 'open');
+});
