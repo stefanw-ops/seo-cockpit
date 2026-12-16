@@ -15,12 +15,12 @@ import { fetchDay, storeDay, estimateWrites } from './collect.js';
 export const HISTORY_DAYS = 490;   // a little over 16 months; days Google no longer has come back empty
 const RECENT_DAYS = 7;
 
-async function usedToday(db, day) {
+export async function usedToday(db, day) {
   const { rows } = await db.query('SELECT rows_written FROM d1_usage WHERE day = ?', [day]);
   return rows[0]?.rows_written ?? 0;
 }
 
-async function addUsage(db, day, n) {
+export async function addUsage(db, day, n) {
   await db.query(
     `INSERT INTO d1_usage (day, rows_written) VALUES (?, ?)
      ON CONFLICT (day) DO UPDATE SET rows_written = rows_written + excluded.rows_written`,

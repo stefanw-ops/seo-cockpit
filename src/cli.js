@@ -9,6 +9,8 @@
 //          Used to prove that a re-run creates no duplicates.
 //   analyze  Measure due actions and compute this week's findings now
 //          (normally done by each sync and the first sync of each week).
+//   bing   Collect Bing Webmaster Tools weeks now (normally part of sync).
+//          With REDO_DATE=<week date> that week is stored again.
 //   probe  Diagnostics for one site and day (PROBE_SITE, REDO_DATE): stores
 //          per-page totals for several dimension sets in the probe table.
 
@@ -23,8 +25,9 @@ import { probe } from './probe.js';
 import { runAnalysis, maybeAnalyze } from './analyze.js';
 import { measureActions } from './measure.js';
 import { today } from './dates.js';
+import { bingConfigured, bingTokenProvider, createBing, collectBing } from './bing.js';
 
-const TASKS = new Set(['sync', 'setup', 'check', 'redo', 'probe', 'analyze']);
+const TASKS = new Set(['sync', 'setup', 'check', 'redo', 'probe', 'analyze', 'bing']);
 const RUN_ID = process.env.GITHUB_RUN_ID ?? `local-${Date.now()}`;
 
 function env() {
@@ -39,6 +42,11 @@ function env() {
     maxMinutes: Number(process.env.MAX_MINUTES) || 150,
     redoDate: process.env.REDO_DATE,
     probeSite: Number(process.env.PROBE_SITE),
+    bing: {
+      clientId: process.env.BING_CLIENT_ID,
+      clientSecret: process.env.BING_CLIENT_SECRET,
+      refreshToken: process.env.BING_REFRESH_TOKEN,
+    },
   };
 }
 
@@ -122,9 +130,31 @@ export async function redo(db, gsc, date, writeLog) {
   log('Omkörning klar', { sites: sites.length, rows: total, rows_written: db.stats.rowsWritten });
 }
 
+// Bing is optional: without its secrets it is skipped, and a Bing failure is
+// logged without failing the Google collection. With `strict` (the bing task)
+// a failure fails the run, so it shows in Actions.
+export async function runBing(db, cfg, writeLog, { strict = false, redoWeek = null } = {}) {
+  if (!bingConfigured()) {
+    if (strict) throw new SafeError('Secrets BING_CLIENT_ID, BING_CLIENT_SECRET eller BING_REFRESH_TOKEN saknas');
+    log('Bing hoppades över, inga secrets');
+    return null;
+  }
+  const startedAt = new Date().toISOString();
+  try {
+    const bing = createBing(bingTokenProvider(cfg.bing));
+    return await collectBing(db, bing, { budget: cfg.budget, writeLog, redoWeek });
+  } catch (err) {
+    log('Bing misslyckades');
+    await writeLog({ task: 'bing', status: 'error', startedAt,
+      error: `${err.safeMessage ?? err.name}: ${err.detail ?? err.message ?? ''}` });
+    if (strict) throw err;
+    return null;
+  }
+}
+
 async function main() {
   const task = process.argv[2];
-  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check, redo, probe eller analyze.');
+  if (!TASKS.has(task)) throw new SafeError('Okänd uppgift. Använd sync, setup, check, redo, probe, analyze eller bing.');
 
   const startedAt = new Date().toISOString();
   const cfg = env();
@@ -133,7 +163,7 @@ async function main() {
   log('Startar', { task });
 
   try {
-    if (['sync', 'setup', 'probe', 'analyze'].includes(task)) await migrate(db);
+    if (['sync', 'setup', 'probe', 'analyze', 'bing'].includes(task)) await migrate(db);
 
     const key = readServiceAccount(cfg.gscKey);
     const auth = tokenProvider(key);
@@ -146,11 +176,16 @@ async function main() {
 
     if (task === 'sync') {
       await runSync(db, gsc, { budget: cfg.budget, maxMinutes: cfg.maxMinutes, writeLog });
+      await runBing(db, cfg, writeLog);
       await measureActions(db);
       await maybeAnalyze(db, today());
     }
     if (task === 'analyze') { await measureActions(db); await runAnalysis(db); }
     if (task === 'redo') await redo(db, gsc, cfg.redoDate, writeLog);
+    if (task === 'bing') {
+      if (cfg.redoDate && !isValidDate(cfg.redoDate)) throw new SafeError('REDO_DATE måste vara ett datum, ÅÅÅÅ-MM-DD');
+      await runBing(db, cfg, writeLog, { strict: true, redoWeek: cfg.redoDate || null });
+    }
     if (task === 'probe') await probe(db, gsc, cfg.probeSite, cfg.redoDate, RUN_ID);
     log('Klart', { task });
   } catch (err) {
