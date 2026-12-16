@@ -60,7 +60,7 @@ export function createBing(auth, fetchImpl = fetch) {
       const text = await res.text();
       if (!res.ok) throw new SafeError(`Bing svarade med fel (HTTP ${res.status})`, text);
       let data; try { data = JSON.parse(text); } catch { throw new SafeError('Bing svarade inte med JSON', text); }
-      return data.d ?? null;
+      return data && typeof data === 'object' && 'd' in data ? data.d : data;
     }
   }
   return {
@@ -236,17 +236,26 @@ export async function collectBing(db, bing, { budget = 80000, writeLog, redoWeek
   };
 
   let weeksStored = 0; let rows = 0; let issues = 0; let stopped = false;
+  // Totals over all sites (never per site), to see where rows go missing.
+  const seen = { raw_query_rows: 0, raw_page_rows: 0, raw_crawl_rows: 0, weeks_found: 0, weeks_new: 0, null_answers: 0 };
   for (const { site, bingUrl } of matched) {
     const startedAt = now();
     try {
-      const queryWeeks = groupByWeek(await bing.queryStats(bingUrl));
-      const pageWeeks = groupByWeek(await bing.pageStats(bingUrl));
+      const rawQ = await bing.queryStats(bingUrl);
+      const rawP = await bing.pageStats(bingUrl);
+      if (!Array.isArray(rawQ) || !Array.isArray(rawP)) seen.null_answers += 1;
+      seen.raw_query_rows += Array.isArray(rawQ) ? rawQ.length : 0;
+      seen.raw_page_rows += Array.isArray(rawP) ? rawP.length : 0;
+      const queryWeeks = groupByWeek(Array.isArray(rawQ) ? rawQ : []);
+      const pageWeeks = groupByWeek(Array.isArray(rawP) ? rawP : []);
       const all = new Set([...queryWeeks.keys(), ...pageWeeks.keys()]);
+      seen.weeks_found += all.size;
       const { rows: done } = await db.query('SELECT week FROM bing_weeks WHERE site_id = ?', [site.id]);
       const stored = new Set(done.map((r) => r.week));
       if (redoWeek) stored.delete(redoWeek);
       let todo = weeksToStore(all, stored);
       if (redoWeek) todo = todo.filter((w) => w === redoWeek);
+      seen.weeks_new += todo.length;
       let siteRows = 0;
       for (const week of todo) {
         const pages = pageWeeks.get(week) ?? new Map();
@@ -256,7 +265,9 @@ export async function collectBing(db, bing, { budget = 80000, writeLog, redoWeek
         weeksStored += 1;
       }
       rows += siteRows;
-      const crawl = await bing.crawlIssues(bingUrl);
+      const rawC = await bing.crawlIssues(bingUrl);
+      const crawl = Array.isArray(rawC) ? rawC : [];
+      seen.raw_crawl_rows += crawl.length;
       if (!stopped && used + 2 * crawl.length + 10 <= budget) {
         issues += await track(() => storeCrawlIssues(db, site.id, crawl, now()));
       }
@@ -269,6 +280,7 @@ export async function collectBing(db, bing, { budget = 80000, writeLog, redoWeek
     }
     if (stopped) break;
   }
+  log('Bing svar', seen);
   log('Bing klart', { weeks_stored: weeksStored, rows, crawl_issues: issues, stopped_budget: stopped });
   return { matched: matched.length, weeksStored, rows, issues, stopped };
 }
