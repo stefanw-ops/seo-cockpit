@@ -160,7 +160,10 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
 export const isBroad = (q, s = SETTINGS) => q.pages >= s.broad.minPages && q.mainShare < s.broad.maxMainShare;
 
 // --- words in a query against parts of a page address ----------------------
-const words = (text) => (text.toLowerCase().match(/[a-z0-9åäöéü]+/g) ?? []);
+// Addresses are written without å, ä and ö (atervinning) while queries have
+// them (återvinning), so both sides are folded to plain letters first.
+const fold = (text) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/æ/g, 'ae').replace(/ø/g, 'o');
+const words = (text) => (fold(text).match(/[a-z0-9]+/g) ?? []);
 const stem = (w) => w.replace(/(arna|orna|erna|ar|or|er|es|s)$/, '');
 function wordsMatch(a, b) {
   if (a === b) return true;
@@ -175,6 +178,15 @@ export function segmentCovered(segment, query) {
   const q = words(query);
   const hits = seg.filter((w) => q.some((x) => wordsMatch(w, x))).length;
   return hits / seg.length >= 0.5;
+}
+
+// Every meaningful word of the query (three letters or more, not a number)
+// occurs in the path segment.
+export function queryInSegment(segment, query) {
+  const q = words(query).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+  if (!q.length) return false;
+  const seg = words(segment);
+  return q.every((w) => seg.some((x) => wordsMatch(w, x)));
 }
 
 // If the query does not mention what is specific about the page (its last
@@ -228,6 +240,18 @@ export function chooseHub(rows, query) {
   if (named) return { url: named.url };
   const dominant = folders.find((f) => f.impressions / total >= 0.7);
   if (!dominant) return null;
+
+  // The query names what the pages themselves are about ("parkering" over
+  // /stad/<city>/gratis-parkering/), not the folder that holds them: the
+  // folder (/stad/) is no page for it, so leave the query alone.
+  let namedLeaves = 0;
+  for (const r of rows) {
+    try {
+      const leaf = new URL(r.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
+      if (queryInSegment(leaf, query)) namedLeaves += r.impressions;
+    } catch { /* ignore odd addresses */ }
+  }
+  if (namedLeaves / total >= 0.5) return null;
 
   // A shared first word among the pages in the folder, named in the query.
   const firstWord = new Map();

@@ -247,3 +247,26 @@ test('a removed suggestion is not suggested again, and comes back if the removal
   db.raw.exec("UPDATE findings SET status = 'open'");
   assert.equal((await runAnalysis(db, { week: '2026-W61' })).findings.length, 1);
 });
+
+test('å, ä and ö in the query match addresses written without them', () => {
+  const page = 'https://k.example/stad/exempelby/atervinning/';
+  assert.ok(segmentCovered('atervinning', 'återvinning exempelby 2026'));
+  assert.equal(broaderParent(page, 'återvinning exempelby 2026'), null);     // the page is the right one
+  assert.equal(broaderParent(page, 'återvinning'), null);                      // nothing broader to aim at
+  assert.equal(broaderParent(page, 'exempelby stad'), 'https://k.example/stad/exempelby/');
+  assert.ok(segmentCovered('goteborg', 'bowling göteborg'));
+});
+
+test('a query that names what the pages are about is not aimed at the folder holding them', () => {
+  const rows = [
+    { url: 'https://k.example/stad/halmstad/gratis-parkering/', impressions: 11 },
+    { url: 'https://k.example/stad/umea/vad-kostar-parkering/', impressions: 10 },
+    { url: 'https://k.example/stad/helsingborg/vad-kostar-parkering/', impressions: 9 },
+    { url: 'https://k.example/stad/malmo/parkering/', impressions: 8 },
+    { url: 'https://k.example/stad/lund/atervinning/', impressions: 3 },
+  ];
+  assert.equal(chooseHub(rows, 'parkering'), null);
+  // A folder named like the query still wins.
+  const named = rows.map((r) => ({ ...r, url: r.url.replace('/stad/', '/parkering/') }));
+  assert.deepEqual(chooseHub(named, 'parkering'), { url: 'https://k.example/parkering/' });
+});
