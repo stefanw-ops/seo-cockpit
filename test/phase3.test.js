@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, siteTopics, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -170,7 +170,7 @@ test('rule B: a query that skips what makes the page specific goes to the parent
   assert.equal(broaderParent(la, 'driving range'), 'https://r.example/driving-ranges/');
   assert.equal(broaderParent(la, 'driving range los angeles'), null);
   assert.equal(broaderParent('https://r.example/san-francisco/good-hot/', 'good hot'), null);
-  assert.equal(broaderParent('https://r.example/san-francisco/good-hot/', 'sauna san francisco'), 'https://r.example/san-francisco/');
+  assert.equal(broaderParent('https://r.example/san-francisco/good-hot/', 'sauna san francisco', (w) => w === 'sauna'), 'https://r.example/san-francisco/');
   assert.equal(broaderParent('https://r.example/blogg/basta-bastun/', 'kaffe'), null);   // nothing matches: leave it
   assert.ok(!segmentCovered('los-angeles-ca', 'driving range'));
   assert.ok(segmentCovered('driving-ranges', 'driving range'));
@@ -269,4 +269,42 @@ test('a query that names what the pages are about is not aimed at the folder hol
   // A folder named like the query still wins.
   const named = rows.map((r) => ({ ...r, url: r.url.replace('/stad/', '/parkering/') }));
   assert.deepEqual(chooseHub(named, 'parkering'), { url: 'https://k.example/parkering/' });
+});
+
+test('a query with a topic the parent page does not name stays on the page shown today', () => {
+  const waste = 'https://k.example/stad/exempelby/vad-kostar-kaffe/';
+  const build = 'https://k.example/stad/exempelby/fordon/';
+  assert.equal(broaderParent(waste, 'exempelby stad kaffe 2026'), null);
+  assert.equal(broaderParent(build, 'bil exempelby'), null);               // a synonym of the page's topic
+  // Only the place, with or without a year: the overview page is right.
+  assert.equal(broaderParent(waste, 'exempelby stad 2026'), 'https://k.example/stad/exempelby/');
+  assert.equal(broaderParent(build, 'exempelby'), 'https://k.example/stad/exempelby/');
+});
+
+test('site topics: words in the domain name or in many of the site\'s queries', () => {
+  const texts = ['sauna dallas', 'sauna austin', 'saunas in denver', 'best sauna', 'sauna near me', 'parking austin', 'parking'];
+  const topic = siteTopics('sc-domain:minigolf.example', texts);
+  assert.ok(topic('sauna'));
+  assert.ok(topic('golf'));
+  assert.ok(!topic('parking'));
+});
+
+test('on the database: a topic query on one of many sibling pages is a page action, not a broad one', { skip }, async () => {
+  const db = memoryD1();
+  for (const s of await loadMigrations()) db.raw.exec(s);
+  db.raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:k.example')");
+  ['fordon', 'vad-kostar-kaffe', 'bowling', 'parkering', 'eldning'].forEach((p, i) =>
+    db.raw.prepare('INSERT INTO pages (id, site_id, url) VALUES (?, 1, ?)').run(i + 1, `https://k.example/stad/exempelby/${p}/`));
+  db.raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'bil exempelby'), (2, 1, 'exempelby stad kaffe 2026'), (3, 1, 'exempelby stad')");
+  const ins = db.raw.prepare("INSERT INTO query_page_day VALUES (1, ?, ?, ?, '', '', 0, 10, 100)");
+  for (let d = 0; d < 28; d++) {
+    const date = new Date(Date.parse('2026-11-25T00:00:00Z') - d * 86_400_000).toISOString().slice(0, 10);
+    ins.run(date, 1, 1); ins.run(date, 2, 2); ins.run(date, 3, 3);
+    db.raw.prepare('INSERT INTO site_daily VALUES (1, ?, 0, 1, 1, 1)').run(date);
+  }
+  const { findings } = await runAnalysis(db, { week: '2026-W48' });
+  const by = Object.fromEntries(findings.map((f) => [f.query_id, f]));
+  assert.deepEqual([by[1].type, by[1].page_id], ['near_top3', 1]);
+  assert.deepEqual([by[2].type, by[2].page_id], ['near_top3', 2]);
+  assert.equal(by[3].type, 'broad');
 });

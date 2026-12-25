@@ -32,6 +32,9 @@ export const SETTINGS = {
   // A page that is one of many siblings (city pages) is too narrow for a query
   // that does not mention what makes the page specific (the city).
   narrowPage: { minSiblings: 3 },
+  // A word in at least this share of a site's queries is what the whole site is
+  // about ("sauna" on a sauna site), so it does not make a query specific.
+  siteTopicShare: 0.3,
 };
 
 // Rough industry click rates for desktop and mobile combined (approximate).
@@ -189,15 +192,37 @@ export function queryInSegment(segment, query) {
   return q.every((w) => seg.some((x) => wordsMatch(w, x)));
 }
 
+// Words that carry a topic: not numbers or years, short words or filler.
+const FILLER = new Set(words('och för med till från som the and for with near best bästa vad hur när var what how when where'));
+const topicWords = (text) => words(text).filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !FILLER.has(w));
+
+// Which words a whole site is about: those in its domain name, or in a large
+// share of its queries. Returns a test for one (folded) word.
+export function siteTopics(property, queryTexts, share = SETTINGS.siteTopicShare) {
+  const host = fold(property.replace(/^sc-domain:/, '').replace(/^www\./, '').split('.')[0]);
+  const count = new Map();
+  for (const t of queryTexts) for (const w of new Set(topicWords(t).map(stem))) count.set(w, (count.get(w) ?? 0) + 1);
+  return (w) => (stem(w).length >= 4 && host.includes(stem(w))) || (count.get(stem(w)) ?? 0) >= Math.max(5, share * queryTexts.length);
+}
+
 // If the query does not mention what is specific about the page (its last
 // path segment) but does match a parent segment, return that parent address.
-export function broaderParent(url, query) {
+//
+// The query must be fully described by the parent's address. A topic word left
+// over ("kaffe" in "kaffe exempelby" against /stad/exempelby/) makes the query
+// narrower than the parent, so the page shown today keeps it. That also covers
+// synonyms the address does not contain ("bil" on /fordon/). isSiteTopic(word)
+// tells which words the whole site is about; those do not count as left over.
+export function broaderParent(url, query, isSiteTopic = () => false) {
   let u;
   try { u = new URL(url); } catch { return null; }
   const parts = u.pathname.split('/').filter(Boolean);
   if (parts.length < 2 || segmentCovered(parts.at(-1), query)) return null;
   for (let i = parts.length - 2; i >= 0; i--) {
     if (segmentCovered(parts[i], query)) {
+      const parentWords = parts.slice(0, i + 1).flatMap(words);
+      const leftOver = topicWords(query).filter((w) => !parentWords.some((x) => wordsMatch(w, x)) && !isSiteTopic(w));
+      if (leftOver.length) return null;
       const trailing = u.pathname.endsWith('/') ? '/' : '';
       return `${u.origin}/${parts.slice(0, i + 1).join('/')}${trailing}`;
     }
@@ -316,9 +341,12 @@ export async function loadQueries(db, s = SETTINGS) {
 
   const stems = new Map(sites.map((x) => [x.id, brandStems(x)]));
   const { rows: names } = await db.query(
-    `SELECT id, query FROM queries WHERE site_id IN (${inList})`, sites.map((x) => x.id),
+    `SELECT id, site_id, query FROM queries WHERE site_id IN (${inList})`, sites.map((x) => x.id),
   );
   const text = new Map(names.map((r) => [r.id, r.query]));
+  const siteTexts = new Map(sites.map((x) => [x.id, []]));
+  for (const r of names) siteTexts.get(r.site_id)?.push(r.query);
+  const topics = new Map(sites.map((x) => [x.id, siteTopics(x.property, siteTexts.get(x.id), s.siteTopicShare)]));
 
   // Combine the pages of each query; the page with most impressions is the main one.
   const byQuery = new Map();
@@ -347,7 +375,7 @@ export async function loadQueries(db, s = SETTINGS) {
       const parent = `${q.site_id} ${u.origin}${u.pathname.replace(/[^/]+\/?$/, '')}`;
       if ((siblings.get(parent) ?? 0) < s.narrowPage.minSiblings + 1) return null;
     } catch { return null; }
-    const hubUrl = broaderParent(url, text);
+    const hubUrl = broaderParent(url, text, topics.get(q.site_id));
     if (!hubUrl) return null;
     const id = pageId.get(`${q.site_id} ${hubUrl}`) ?? null;
     return { url: hubUrl, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
