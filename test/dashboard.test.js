@@ -333,6 +333,28 @@ test('finding context: the finding plus the other queries of its page', { skip }
   assert.equal(await findingContext(db, 999), null);
 });
 
+test('finding context: a place page brings the numbers of the other place pages', { skip }, async () => {
+  const { findingContext } = await import('../dashboard/lib/queries.js');
+  const db = await seeded();
+  const exec = (sql) => db.prepare(sql).bind().all();
+  const u = (x) => `https://golf.example/stad/${x}`;
+  await exec(`INSERT INTO pages (id, site_id, url) VALUES (11, 1, '${u('aby/range/')}'), (12, 1, '${u('beby/range/')}'), (13, 1, '${u('ceby/range/')}'),
+    (14, 1, '${u('aby/bana/')}'), (15, 1, '${u('aby/norr/range/')}')`);
+  await exec("INSERT INTO queries (id, site_id, query) VALUES (4, 1, 'range beby'), (5, 1, 'golf beby'), (6, 1, 'range ceby')");
+  await exec(`INSERT INTO query_page_day VALUES (1, '2026-11-20', 12, 4, '', '', 1, 30, 150), (1, '2026-11-20', 12, 5, '', '', 0, 10, 130),
+    (1, '2026-11-20', 13, 6, '', '', 2, 60, 240), (1, '2026-11-20', 14, 4, '', '', 0, 99, 99), (1, '2026-11-20', 15, 4, '', '', 0, 99, 99),
+    (1, '2026-11-20', 11, 1, '', '', 0, 99, 99), (1, '2026-09-01', 12, 4, '', '', 0, 500, 500)`);
+  const evidence = { places: { before: u(''), after: '/range/', count: 3 }, period: { from: '2026-10-28', to: '2026-11-24' } };
+  await exec(`INSERT INTO findings (id, site_id, week, type, page_id, query_id, value_clicks, evidence) VALUES (8, 1, '2026-W48', 'near_top3', 11, 1, 2, '${JSON.stringify(evidence)}')`);
+  const { places } = await findingContext(db, 8);
+  assert.deepEqual(places, { pattern: u('[ort]/range/'), count: 3, shown: 2, top: [
+    { page: u('ceby/range/'), clicks: 2, impressions: 60, query: 'range ceby', position: 4 },
+    { page: u('beby/range/'), clicks: 1, impressions: 40, query: 'range beby', position: 7 }] });
+  // The place can also end the address, without a slash after it.
+  await exec(`UPDATE findings SET evidence = '${JSON.stringify({ ...evidence, places: { before: 'https://golf.example/', after: '', count: 2 } })}' WHERE id = 8`);
+  assert.deepEqual((await findingContext(db, 8)).places.top.map((p) => p.page), ['https://golf.example/a', 'https://golf.example/b<script>'].slice(0, 1));
+});
+
 test('finding context route rejects bad ids', { skip }, async () => {
   _resetKeyCache();
   const db = await seeded();

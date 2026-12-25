@@ -26,6 +26,25 @@ function facts(ctx) {
   ].join('\n');
 }
 
+// Data and task for the other place pages (same address, another place).
+function placeFacts(places) {
+  if (!places) return '';
+  const top = places.top.map((p) => `- ${p.page}: plats ${pos(p.position)}, ${nf.format(p.impressions)} visningar, ${nf.format(p.clicks)} klick, största sökfråga "${p.query}"`).join('\n');
+  return `
+
+Sidan är en av ${nf.format(places.count)} ortssidor med samma upplägg: ${places.pattern}
+Övriga ortssidor med visningar under samma period: ${nf.format(places.shown)}${places.top.length < places.shown ? `, här de ${places.top.length} med flest` : ''}
+${top || '- (inga andra ortssidor med data)'}`;
+}
+
+const placeStep = (places, n) => (places ? `
+${n}. Undersök om även övriga ortssidor (${places.pattern}) ska ändras, inte bara den aktuella:
+   - Läs 3–5 av dem, både sådana som rankar bättre och sämre. Har de samma title- och H1-mönster, samma ordval och samma brister? Vad gör de bättre sidorna annorlunda?
+   - Dela upp dina ändringar i "Gäller alla ortssidor" (görs i mallen) och "Gäller bara den här orten" (lokalt innehåll och lokala konkurrenter).
+   - För det som gäller alla: skriv title och H1 som mönster med [ort], visa nuvarande och rekommenderat mönster, och ge exempel för två andra orter.
+   - Varna om en ändring i mallen kan skada ortssidor som redan rankar bra. Lokala uppgifter måste kontrolleras för varje ort och får inte kopieras mellan orter.
+   - Avsluta med ett tydligt beslut: ändra alla ortssidor, bara vissa (lista vilka) eller bara den aktuella, och varför.` : '');
+
 const RULES = `Regler:
 - Visa alltid nuvarande title och H1 bredvid de nya du rekommenderar, för varje sida där du föreslår ändringar. Använd en tabell med kolumnerna Element, Nuvarande och Rekommenderad, och en rad vardera för title och H1. Ska något behållas, skriv "Behåll".
 - Återge nuvarande title och H1 ordagrant från sidans HTML. Kan du inte läsa dem, skriv "Kunde inte läsas" i stället för att gissa. Saknas sidan eller elementet, skriv "Saknas".
@@ -101,13 +120,13 @@ ${facts(ctx)}
 - Bedömd potential: cirka +${nf.format(Math.round(ctx.value))} klick per månad
 
 Andra sökfrågor samma sida visas för:
-${relatedList(ctx.related)}
+${relatedList(ctx.related)}${placeFacts(ctx.places)}
 
 Gör så här:
 1. Läs sidans nuvarande title, H1 och metabeskrivning: ${ctx.page}
 2. Sök på "${ctx.query}" och se vad de andra resultaten skriver och vilka sökfunktioner som visas (karta, utdrag, vanliga frågor, bilder).
 3. Ge 5 förslag på ny title (högst 60 tecken) och metabeskrivning (högst 155 tecken) som matchar sökfrågan tydligare och sticker ut. Skriv en mening om varför för vart och ett. Rekommendera ett av dem, och en H1 som passar ihop med det.
-4. Säg om något på sidan eller i sökresultatet tar klicken (till exempel ett utdrag eller en karta) och vad sidan kan göra åt det, till exempel strukturerad data.
+4. Säg om något på sidan eller i sökresultatet tar klicken (till exempel ett utdrag eller en karta) och vad sidan kan göra åt det, till exempel strukturerad data.${placeStep(ctx.places, 5)}
 
 ${RULES}`;
   }
@@ -117,7 +136,7 @@ ${facts(ctx)}
 - Bedömd potential på plats ${e.target_position ?? 3}: cirka +${nf.format(Math.round(ctx.value))} klick per månad (förväntad CTR där enligt min egen data: ${pct(e.expected_ctr_at_target)})
 
 Andra sökfrågor samma sida visas för:
-${relatedList(ctx.related)}
+${relatedList(ctx.related)}${placeFacts(ctx.places)}
 
 Gör så här:
 1. Läs sidan: ${ctx.page}
@@ -125,7 +144,7 @@ Gör så här:
 3. Jämför: vilka frågor, fakta och delar besvarar de som min sida saknar eller gör sämre?
 4. Kontrollera först att sökfrågan passar sidans ämne och avgränsning. Är sökfrågan bredare eller smalare än sidan, säg det och föreslå var den hör hemma i stället.
 5. Ge konkreta ändringar i prioritetsordning: nya avsnitt med föreslagna rubriker och innehåll, förbättrad title och H1, och 3–5 interna länkar från andra sidor på sajten med föreslagen länktext.${e.pages > 1 ? `
-6. ${e.pages} sidor på sajten visas för sökfrågan. Bedöm om de konkurrerar med varandra och i så fall vilken som ska vara huvudsida och hur de andra ska hanteras.` : ''}
+6. ${e.pages} sidor på sajten visas för sökfrågan. Bedöm om de konkurrerar med varandra och i så fall vilken som ska vara huvudsida och hur de andra ska hanteras.` : ''}${placeStep(ctx.places, e.pages > 1 ? 7 : 6)}
 
 ${RULES}`;
 }

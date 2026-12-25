@@ -143,7 +143,7 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
         out.push({ ...base, type: 'near_top3', value_clicks: r1(value), evidence: {
           position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
           target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
-          main_share: r4(q.mainShare ?? 1), market: q.market,
+          main_share: r4(q.mainShare ?? 1), market: q.market, ...(q.places ? { places: q.places } : {}),
         } });
       }
     } else if (q.position < s.lowCtr.maxPos) {
@@ -155,6 +155,7 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
           out.push({ ...base, type: 'low_ctr', value_clicks: r1(value), evidence: {
             position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
             expected_ctr: r4(expected), pages: q.pages, main_share: r4(q.mainShare ?? 1), market: q.market,
+            ...(q.places ? { places: q.places } : {}),
           } });
         }
       }
@@ -291,6 +292,42 @@ export function placelessPage(url, query, index, isSiteTopic = () => false, minP
   if (known) return { url: known.url, reason: 'no_place' };
   const trailing = u.pathname.endsWith('/') ? '/' : '';
   return { url: `${u.origin}/${[market, leaf].filter(Boolean).join('/')}${trailing}`, reason: 'no_place' };
+}
+
+// The place pages a page belongs to: the same address with another place in it.
+// Either the place sits inside the address (/stad/<place>/bowling/) or ends it
+// (/stad/<place>/); the second only counts when the query names the place and
+// the rest of the query is what the address or the site is about, because
+// articles in a folder look the same. Returns the address around the place and
+// the number of places, or null.
+export function placeGroup(url, query, index, isSiteTopic = () => false, minPlaces = SETTINGS.narrowPage.minSiblings + 1) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const parts = pathParts(u);
+  const around = (i, count) => ({
+    before: `${u.origin}/${parts.slice(0, i).map((x) => `${x}/`).join('')}`,
+    after: `${parts.slice(i + 1).map((x) => `/${x}`).join('')}${u.pathname.endsWith('/') ? '/' : ''}`,
+    count,
+  });
+  const sharedBy = (list, i) => index.patterns.get(`${hostOf(u)}/${list.map((x, j) => (j === i ? '*' : x)).join('/')}`)?.size ?? 0;
+
+  let place = -1; let most = minPlaces - 1;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (i === 0 && parts[0].length === 2) continue;   // a market folder, not a place
+    const n = sharedBy(parts, i);
+    if (n > most) { place = i; most = n; }
+  }
+  if (place >= 0) return around(place, most);
+
+  const leaf = parts.at(-1);
+  if (!leaf || !segmentCovered(leaf, query)) return null;
+  const siblings = index.pages.filter((p) => p.host === hostOf(u) && p.parts.length === parts.length
+    && p.parts.slice(0, -1).every((x, i) => x === parts[i])).length;
+  if (siblings < minPlaces) return null;
+  const leafWords = words(leaf); const parentWords = parts.slice(0, -1).flatMap(words);
+  const topic = topicWords(query).filter((w) => !leafWords.some((x) => wordsMatch(w, x)));
+  if (!topic.length || !topic.every((w) => ASKING.has(w) || isSiteTopic(w) || parentWords.some((x) => wordsMatch(w, x)))) return null;
+  return around(parts.length - 1, siblings);
 }
 
 // Choose the overview page for a query spread over many pages:
@@ -466,6 +503,8 @@ export async function loadQueries(db, s = SETTINGS) {
     hub: q.pages >= s.broad.minPages ? hubFor(q) ?? placelessFor(q, q.top.url, text.get(q.query_id) ?? '') : null,
     narrowHub: narrowHubFor(q, q.top.url, text.get(q.query_id) ?? '') ?? placelessFor(q, q.top.url, text.get(q.query_id) ?? ''),
     mainUrl: q.top.url,
+    places: q.impressions >= s.minImpressions
+      ? placeGroup(q.top.url, text.get(q.query_id) ?? '', places.get(q.site_id), topics.get(q.site_id), s.narrowPage.minSiblings + 1) : null,
     examples: [...q.rows].sort((a, b) => b.impressions - a.impressions).slice(0, 3).map((r) => r.url),
     brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),
   }));
@@ -509,7 +548,7 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     [JSON.stringify(meta)],
   );
   const count = (t) => findings.filter((f) => f.type === t).length;
-  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad'), resting: quiet.size });
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad'), place_pages: findings.filter((f) => f.evidence.places).length, resting: quiet.size });
   return { week: thisWeek, findings };
 }
 

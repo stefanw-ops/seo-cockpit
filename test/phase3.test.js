@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, siteTopics, placeIndex, placelessPage, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, siteTopics, placeIndex, placelessPage, placeGroup, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -355,5 +355,21 @@ for (const [name, shown, hubExists] of [['one place page', 1, true], ['spread ov
     assert.equal(by[1].page_id, hubExists ? 50 : null);
     assert.ok(by[1].evidence.current_page.startsWith('https://k.example/stad/'));
     assert.equal(by[2].type, 'near_top3');
+    assert.deepEqual(by[2].evidence.places, { before: 'https://k.example/stad/', after: '/bowling/', count: 4 });
   });
 }
+
+test('place pages are recognised as a group, articles and markets are not', () => {
+  const index = placeIndex(cityPages);
+  assert.deepEqual(placeGroup(cityPages[0], 'bowlinghall exempelby', index), { before: 'https://k.example/stad/', after: '/bowling/', count: 4 });
+  assert.equal(placeGroup(cityPages[0], 'bowling exempelby', placeIndex(cityPages.slice(0, 3))), null);
+  // The place ends the address: only when the query is topic plus place.
+  const ends = CITIES.map((c) => `https://k.example/bowling/${c}/`);
+  assert.deepEqual(placeGroup(ends[0], 'bowling exempelby', placeIndex(ends)), { before: 'https://k.example/bowling/', after: '/', count: 4 });
+  assert.equal(placeGroup(ends[0], 'bowling', placeIndex(ends)), null);
+  const articles = ['skor', 'klot', 'regler', 'historia'].map((c) => `https://k.example/blogg/${c}/`);
+  assert.equal(placeGroup(articles[0], 'skor storlek', placeIndex(articles)), null);
+  const markets = ['se', 'no', 'dk', 'fi'].map((c) => `https://k.example/${c}/bowling/`);
+  assert.equal(placeGroup(markets[0], 'bowling', placeIndex(markets)), null);
+  assert.equal(placeGroup('not a url', 'x', index), null);
+});
