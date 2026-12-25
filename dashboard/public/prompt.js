@@ -27,6 +27,8 @@ function facts(ctx) {
 }
 
 const RULES = `Regler:
+- Visa alltid nuvarande title och H1 bredvid de nya du rekommenderar, för varje sida där du föreslår ändringar. Använd en tabell med kolumnerna Element, Nuvarande och Rekommenderad, och en rad vardera för title och H1. Ska något behållas, skriv "Behåll".
+- Återge nuvarande title och H1 ordagrant från sidans HTML. Kan du inte läsa dem, skriv "Kunde inte läsas" i stället för att gissa. Saknas sidan eller elementet, skriv "Saknas".
 - Skriv dina förslag (rubriker, texter, title, metabeskrivning) på samma språk som sidan.
 - Hitta inte på uppgifter om verksamheter, priser eller öppettider. Markera med [KONTROLLERA] där något måste verifieras.
 - Svara på svenska och börja med en sammanfattning på tre rader av vad som ger mest effekt.`;
@@ -74,9 +76,9 @@ Andra sökfrågor samma sida visas för:
 ${relatedList(ctx.related)}
 
 Gör så här:
-1. Läs sidans nuvarande title och metabeskrivning: ${ctx.page}
+1. Läs sidans nuvarande title, H1 och metabeskrivning: ${ctx.page}
 2. Sök på "${ctx.query}" och se vad de andra resultaten skriver och vilka sökfunktioner som visas (karta, utdrag, vanliga frågor, bilder).
-3. Ge 5 förslag på ny title (högst 60 tecken) och metabeskrivning (högst 155 tecken) som matchar sökfrågan tydligare och sticker ut. Skriv en mening om varför för vart och ett.
+3. Ge 5 förslag på ny title (högst 60 tecken) och metabeskrivning (högst 155 tecken) som matchar sökfrågan tydligare och sticker ut. Skriv en mening om varför för vart och ett. Rekommendera ett av dem, och en H1 som passar ihop med det.
 4. Säg om något på sidan eller i sökresultatet tar klicken (till exempel ett utdrag eller en karta) och vad sidan kan göra åt det, till exempel strukturerad data.
 
 ${RULES}`;
