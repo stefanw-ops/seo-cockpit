@@ -48,3 +48,12 @@ test('rule B prompt explains that the current page is too narrow', () => {
   assert.ok(p.includes('smal undersida (https://r.example/driving-ranges/los-angeles-ca/)'));
   assert.ok(p.includes('kanske behöver den skapas'));
 });
+
+test('every prompt type asks for the current title and H1 next to the recommended ones', () => {
+  for (const type of ['near_top3', 'low_ctr', 'broad']) {
+    const p = buildPrompt({ ...base, type, evidence: {} });
+    for (const s of ['nuvarande title och H1', 'Element, Nuvarande och Rekommenderad', 'Kunde inte läsas']) {
+      assert.ok(p.includes(s), `${type} missing: ${s}`);
+    }
+  }
+});
