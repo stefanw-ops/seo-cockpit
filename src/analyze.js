@@ -8,6 +8,9 @@
 //   broad      A query shown for many pages with no clear main page, like
 //              "golf range" across 19 city pages: aimed at the closest common
 //              parent page (e.g. /driving-ranges/), which may need creating.
+//              Also a query that names no place but is shown for a place's page
+//              (/stad/exempelby/bowling/ for "bowling"): aimed at the page for
+//              the topic without a place, to be looked into before any change.
 // The types never overlap, so no click is counted twice.
 //
 // Expected click rate per position comes from Stefan's own data (query level,
@@ -110,9 +113,9 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
         out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.hub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
           position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
           target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
-          reason: q.hub.entity ? 'entity' : 'spread', entity: q.hub.entity ?? null,
+          reason: q.hub.reason ?? (q.hub.entity ? 'entity' : 'spread'), entity: q.hub.entity ?? null,
           main_share: r4(q.mainShare), hub_url: q.hub.url, hub_exists: Boolean(q.hub.pageId),
-          hub_shown_for_query: Boolean(q.hub.shown), examples: q.examples, market: q.market,
+          hub_shown_for_query: Boolean(q.hub.shown), examples: q.examples, current_page: q.mainUrl, market: q.market,
         } });
       }
       continue;
@@ -122,7 +125,7 @@ export function findOpportunities(queries, curves, s = SETTINGS) {
       const value = (q.impressions * target - q.clicks) * MONTH;
       if (value >= s.minValue) {
         out.push({ site_id: q.site_id, query_id: q.query_id, page_id: q.narrowHub.pageId ?? null, type: 'broad', value_clicks: r1(value), evidence: {
-          reason: 'narrow_page', position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
+          reason: q.narrowHub.reason ?? 'narrow_page', position: r1(q.position), impressions: q.impressions, clicks: q.clicks, ctr: r4(ctr),
           target_position: s.nearTop3.targetPos, expected_ctr_at_target: r4(target), pages: q.pages,
           main_share: r4(q.mainShare ?? 1), hub_url: q.narrowHub.url, hub_exists: Boolean(q.narrowHub.pageId),
           hub_shown_for_query: Boolean(q.narrowHub.shown), examples: q.examples, current_page: q.mainUrl, market: q.market,
@@ -228,6 +231,66 @@ export function broaderParent(url, query, isSiteTopic = () => false) {
     }
   }
   return null;
+}
+
+// Words that only phrase a question about the topic, not a narrower topic.
+const ASKING = new Set(words('får man jag kan ska måste gäller stå stanna länge betyder innebär är regler can you does rules long mean'));
+
+const pathParts = (u) => u.pathname.split('/').filter(Boolean);
+const hostOf = (u) => u.host.replace(/^www\./, '');
+
+// Index of a site's addresses for placelessPage(): how many places share a
+// topic (/stad/<place>/bowling/), and every address split into its parts.
+export function placeIndex(urls) {
+  const patterns = new Map(); const pages = [];
+  for (const url of urls) {
+    let u;
+    try { u = new URL(url); } catch { continue; }
+    const parts = pathParts(u);
+    if (!parts.length) continue;
+    pages.push({ url, host: hostOf(u), parts });
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = `${hostOf(u)}/${parts.map((x, j) => (j === i ? '*' : x)).join('/')}`;
+      if (!patterns.has(key)) patterns.set(key, new Set());
+      patterns.get(key).add(parts[i]);
+    }
+  }
+  return { patterns, pages };
+}
+
+// A query that names the topic of a page but not its place ("bowling" on
+// /stad/exempelby/bowling/, when many places have a /bowling/ page) belongs on
+// the page for the topic without a place. Returns that page if it is known
+// (/bowling/), otherwise a suggested address; null when the rule does not apply.
+// Any other word left over in the query may be a place we do not know or a
+// narrower topic, so then the query is left where it is.
+export function placelessPage(url, query, index, isSiteTopic = () => false, minPlaces = SETTINGS.narrowPage.minSiblings + 1) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const parts = pathParts(u);
+  const leaf = parts.at(-1);
+  if (parts.length < 2 || !segmentCovered(leaf, query)) return null;
+  const leafWords = words(leaf);
+  if (topicWords(query).some((w) => !leafWords.some((x) => wordsMatch(w, x)) && !ASKING.has(w) && !isSiteTopic(w))) return null;
+
+  // The place is the part that varies most between pages with the same topic.
+  let place = -1; let most = minPlaces - 1;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const n = index.patterns.get(`${hostOf(u)}/${parts.map((x, j) => (j === i ? '*' : x)).join('/')}`)?.size ?? 0;
+    if (n > most && !segmentCovered(parts[i], query)) { place = i; most = n; }
+  }
+  if (place < 0) return null;
+
+  // A known page on the same topic whose other parts all occur in this address.
+  const rest = parts.filter((_, i) => i !== place);
+  const market = parts[0].length === 2 && place > 0 ? parts[0] : null;
+  const known = index.pages
+    .filter((p) => p.host === hostOf(u) && p.parts.length < parts.length && segmentCovered(p.parts.at(-1), query)
+      && p.parts.slice(0, -1).every((x) => rest.includes(x)) && (!market || p.parts[0] === market))
+    .sort((a, b) => (b.parts.at(-1) === leaf) - (a.parts.at(-1) === leaf) || a.parts.length - b.parts.length)[0];
+  if (known) return { url: known.url, reason: 'no_place' };
+  const trailing = u.pathname.endsWith('/') ? '/' : '';
+  return { url: `${u.origin}/${[market, leaf].filter(Boolean).join('/')}${trailing}`, reason: 'no_place' };
 }
 
 // Choose the overview page for a query spread over many pages:
@@ -369,6 +432,15 @@ export async function loadQueries(db, s = SETTINGS) {
       siblings.set(parent, (siblings.get(parent) ?? 0) + 1);
     } catch { /* ignore odd addresses */ }
   }
+  const urlsBySite = new Map(sites.map((x) => [x.id, []]));
+  for (const p of pageRows) urlsBySite.get(p.site_id)?.push(p.url);
+  const places = new Map(sites.map((x) => [x.id, placeIndex(urlsBySite.get(x.id))]));
+  const placelessFor = (q, url, text) => {
+    const hub = placelessPage(url, text, places.get(q.site_id), topics.get(q.site_id), s.narrowPage.minSiblings + 1);
+    if (!hub) return null;
+    const id = pageId.get(`${q.site_id} ${hub.url}`) ?? null;
+    return { ...hub, pageId: id, shown: q.rows.some((r) => r.page_id === id) };
+  };
   const narrowHubFor = (q, url, text) => {
     try {
       const u = new URL(url);
@@ -391,8 +463,8 @@ export async function loadQueries(db, s = SETTINGS) {
     site_id: q.site_id, query_id: q.query_id, page_id: q.top.page_id, market: q.top.market ?? null,
     clicks: q.clicks, impressions: q.impressions, position: q.pos_sum / q.impressions, pages: q.pages,
     mainShare: q.top.impressions / q.impressions,
-    hub: q.pages >= s.broad.minPages ? hubFor(q) : null,
-    narrowHub: narrowHubFor(q, q.top.url, text.get(q.query_id) ?? ''),
+    hub: q.pages >= s.broad.minPages ? hubFor(q) ?? placelessFor(q, q.top.url, text.get(q.query_id) ?? '') : null,
+    narrowHub: narrowHubFor(q, q.top.url, text.get(q.query_id) ?? '') ?? placelessFor(q, q.top.url, text.get(q.query_id) ?? ''),
     mainUrl: q.top.url,
     examples: [...q.rows].sort((a, b) => b.impressions - a.impressions).slice(0, 3).map((r) => r.url),
     brand: isBrand(text.get(q.query_id) ?? '', stems.get(q.site_id) ?? []),

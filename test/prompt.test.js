@@ -57,3 +57,10 @@ test('every prompt type asks for the current title and H1 next to the recommende
     }
   }
 });
+
+test('a query without a place: the prompt investigates before suggesting a new page', () => {
+  const evidence = { reason: 'no_place', current_page: 'https://k.example/stad/exempelby/bowling/', hub_url: 'https://k.example/bowling/', hub_exists: true };
+  const p = buildPrompt({ ...base, type: 'broad', query: 'bowling', evidence });
+  for (const s of [evidence.current_page, `${evidence.hub_url} (finns)`, 'Välj C bara om ingen befintlig sida', 'nuvarande title och H1']) assert.ok(p.includes(s), `missing: ${s}`);
+  assert.ok(buildPrompt({ ...base, type: 'broad', evidence: { ...evidence, hub_exists: false } }).includes('kan ändå finnas på sajten'));
+});

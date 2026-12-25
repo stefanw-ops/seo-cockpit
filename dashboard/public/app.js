@@ -224,6 +224,7 @@ function renderSites(o) {
   }
 }
 
+const typeLabel = (f) => (f.evidence?.reason === 'no_place' ? 'Saknar ort' : TYPE_LABEL[f.type]);
 const TYPE_LABEL = { near_top3: 'Nära topp 3', low_ctr: 'Låg CTR', broad: 'Bred sökfråga' };
 const openCount = (siteId) => state.findings?.items.filter((f) => f.siteId === siteId).length ?? 0;
 const shortDate = (d) => fmtDate(d);
@@ -231,6 +232,17 @@ const shortDate = (d) => fmtDate(d);
 function describe(f) {
   const e = f.evidence;
   const q = `”${f.query}”`;
+  if (f.type === 'broad' && e.reason === 'no_place') {
+    const hub = pathOf(e.hub_url ?? '');
+    const current = pathOf(e.current_page ?? '');
+    return {
+      title: `${q} nämner ingen ort men visas för ${current}`,
+      text: e.hub_exists
+        ? `Undersök: ${hub} finns redan utan ort. Kontrollera om den svarar på sökfrågan, stärk den i så fall och länka dit från ortssidorna.`
+        : `Undersök: behövs en sida utan ort, till exempel ${hub}? Kontrollera först om en sådan redan finns på sajten och vad Google visar för sökfrågan.`,
+      evidence: `${nf.format(e.pages)} ${e.pages === 1 ? 'sida' : 'sidor'} visas för sökfrågan, snittplats ${fmtPos(e.position)}, ${nf.format(e.impressions)} visningar och ${nf.format(e.clicks)} klick. På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva.`,
+    };
+  }
   if (f.type === 'broad' && e.reason === 'narrow_page') {
     const hub = pathOf(e.hub_url ?? '');
     const current = pathOf(e.current_page ?? '');
@@ -437,7 +449,7 @@ function actionCard(item) {
       el('span', { class: 'muted small' }, 'klick/mån')),
     el('div', { class: 'action-body' },
       el('div', { class: 'action-tags' },
-        el('span', { class: 'chip' }, TYPE_LABEL[item.type] ?? item.type),
+        el('span', { class: 'chip' }, typeLabel(item) ?? item.type),
         el('span', { class: 'action-site' }, item.site),
         el('span', { class: 'action-page', title: item.page ?? '' }, item.page ? pathOf(item.page) : '')),
       el('div', { class: 'action-title' }, d.title),
@@ -506,7 +518,7 @@ function followupCard(i) {
     el('div', { class: 'action-body' },
       el('div', { class: 'action-tags' },
         el('span', { class: `chip ${v.cls}` }, v.label),
-        el('span', { class: 'action-site' }, `${TYPE_LABEL[i.type] ?? 'Åtgärd'} · ${i.site}`),
+        el('span', { class: 'action-site' }, `${typeLabel(i) ?? 'Åtgärd'} · ${i.site}`),
         el('span', { class: 'action-page', title: i.page ?? '' }, i.page ? pathOf(i.page) : ''),
         el('span', { class: 'action-page' }, `klar ${fmtDay(i.doneAt)}`)),
       el('div', { class: 'action-title' }, target),

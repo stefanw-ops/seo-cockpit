@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, siteTopics, PRIOR, SETTINGS } from '../src/analyze.js';
+import { buildCurves, expectedCtr, findOpportunities, isoWeek, runAnalysis, maybeAnalyze, commonParent, chooseHub, broaderParent, segmentCovered, siteTopics, placeIndex, placelessPage, PRIOR, SETTINGS } from '../src/analyze.js';
 import { loadMigrations } from '../src/migrate.js';
 
 let sqlite;
@@ -308,3 +308,52 @@ test('on the database: a topic query on one of many sibling pages is a page acti
   assert.deepEqual([by[2].type, by[2].page_id], ['near_top3', 2]);
   assert.equal(by[3].type, 'broad');
 });
+
+const CITIES = ['exempelby', 'provstad', 'testkoping', 'mallinge'];
+const cityPages = CITIES.map((c) => `https://k.example/stad/${c}/bowling/`);
+
+test('a query without a place on a place page is aimed at the topic page without a place', () => {
+  const here = cityPages[0];
+  const known = placeIndex([...cityPages, 'https://k.example/bowling/', 'https://k.example/bowling/norra-lanet/']);
+  const none = placeIndex(cityPages);
+  assert.deepEqual(placelessPage(here, 'bowling', known), { url: 'https://k.example/bowling/', reason: 'no_place' });
+  assert.equal(placelessPage(here, 'får man stå på bowling', known)?.url, 'https://k.example/bowling/');
+  assert.equal(placelessPage(here, 'bowling', none).url, 'https://k.example/bowling/');   // suggested address
+  // Names a place, known or not, or a narrower topic: left alone.
+  assert.equal(placelessPage(here, 'bowling exempelby', known), null);
+  assert.equal(placelessPage(here, 'bowling okändstad', known), null);
+  assert.equal(placelessPage(here, 'kaffe', known), null);
+  // Already on the page without a place, or too few places to be a pattern.
+  assert.equal(placelessPage('https://k.example/bowling/', 'bowling', known), null);
+  assert.equal(placelessPage(here, 'bowling', placeIndex(cityPages.slice(0, 3))), null);
+  // Another market's page is not a candidate, and the market stays in the suggestion.
+  const se = CITIES.map((c) => `https://k.example/se/${c}/bowling/`);
+  assert.equal(placelessPage(se[0], 'bowling', placeIndex([...se, 'https://k.example/bowling/'])).url, 'https://k.example/se/bowling/');
+});
+
+for (const [name, shown, hubExists] of [['one place page', 1, true], ['spread over place pages', 4, false]]) {
+  test(`on the database: a query without a place, ${name}`, { skip }, async () => {
+    const db = memoryD1();
+    for (const s of await loadMigrations()) db.raw.exec(s);
+    db.raw.exec("INSERT INTO sites (id, property) VALUES (1, 'sc-domain:k.example')");
+    cityPages.forEach((u, i) => db.raw.prepare('INSERT INTO pages (id, site_id, url) VALUES (?, 1, ?)').run(i + 1, u));
+    if (hubExists) db.raw.exec("INSERT INTO pages (id, site_id, url) VALUES (50, 1, 'https://k.example/bowling/')");
+    db.raw.exec("INSERT INTO queries (id, site_id, query) VALUES (1, 1, 'bowling'), (2, 1, 'bowling exempelby')");
+    const ins = db.raw.prepare("INSERT INTO query_page_day VALUES (1, ?, ?, ?, '', '', 0, 4, 48)");
+    for (let d = 0; d < 28; d++) {
+      const date = new Date(Date.parse('2026-11-25T00:00:00Z') - d * 86_400_000).toISOString().slice(0, 10);
+      for (let p = 1; p <= shown; p++) ins.run(date, p, 1);
+      ins.run(date, 1, 2);
+      db.raw.prepare('INSERT INTO site_daily VALUES (1, ?, 0, 1, 1, 1)').run(date);
+    }
+    const { findings } = await runAnalysis(db, { week: '2026-W48' });
+    const by = Object.fromEntries(findings.map((f) => [f.query_id, f]));
+    assert.equal(by[1].type, 'broad');
+    assert.equal(by[1].evidence.reason, 'no_place');
+    assert.equal(by[1].evidence.hub_url, 'https://k.example/bowling/');
+    assert.equal(by[1].evidence.hub_exists, hubExists);
+    assert.equal(by[1].page_id, hubExists ? 50 : null);
+    assert.ok(by[1].evidence.current_page.startsWith('https://k.example/stad/'));
+    assert.equal(by[2].type, 'near_top3');
+  });
+}

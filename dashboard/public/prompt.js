@@ -35,6 +35,34 @@ const RULES = `Regler:
 
 export function buildPrompt(ctx) {
   const e = ctx.evidence ?? {};
+  if (ctx.type === 'broad' && e.reason === 'no_place') {
+    return `Du är en erfaren SEO-specialist. En sökfråga utan ort visas i dag för en av min sajts ortssidor (${e.current_page}). Undersök om sökfrågan behöver en sida utan ort, och vilken sida det i så fall ska vara.
+
+Sajt: ${ctx.site}
+Sökfråga: "${ctx.query}"
+Sida som visas mest i dag: ${e.current_page}
+Tänkt sida utan ort: ${e.hub_url}${e.hub_exists ? ' (finns)' : ' (adressen är ett förslag, sidan finns inte i min data men kan ändå finnas på sajten)'}${e.hub_shown_for_query ? ' (visas redan för sökfrågan)' : ''}
+
+Data från Google Search Console, ${day(e.period?.from)}–${day(e.period?.to)}:
+- Snittposition: ${pos(e.position)}
+- Visningar: ${nf.format(e.impressions ?? 0)}, klick: ${nf.format(e.clicks ?? 0)}, CTR: ${pct(e.ctr)}
+- Antal sidor som visas för sökfrågan: ${nf.format(e.pages ?? 0)}, den största har ${pct(e.main_share)} av visningarna
+- Bedömd potential på plats ${e.target_position ?? 3}: cirka +${nf.format(Math.round(ctx.value))} klick per månad
+
+Gör så här:
+1. Sök på "${ctx.query}" och läs sidorna på plats 1–3. Vill sökaren ha ett allmänt svar, en jämförelse mellan orter eller något lokalt?
+2. Leta efter en sida utan ort om ämnet på sajten, även under andra adresser än den tänkta. Läs den och ortssidan.
+3. Välj ett av alternativen och motivera kort:
+   A. En sida utan ort finns och räcker: lägg bara till länkar.
+   B. En sida utan ort finns men svarar inte på sökfrågan: bygg ut den.
+   C. Ingen sida utan ort finns och sökfrågan behöver en: skapa den.
+   D. Sökfrågan är lokal eller hör inte till sajten: gör ingenting.
+   Välj C bara om ingen befintlig sida kan ta sökfrågan. Skapa inte en sida till om samma ämne.
+4. För A–C: beskriv sidans rubriker och innehåll, title och H1. Den ska först svara på det som gäller oavsett ort och sedan leda vidare till ortssidorna.
+5. Föreslå hur ortssidorna ska länka dit (placering och länktext) utan att tappa sina egna sökfrågor med ort.
+
+${RULES}`;
+  }
   if (ctx.type === 'broad') {
     const ex = (e.examples ?? []).map((u) => `- ${u}`).join('\n') || '- (inga exempel)';
     const intro = e.reason === 'entity'
