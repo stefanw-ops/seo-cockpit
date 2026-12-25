@@ -64,3 +64,15 @@ test('a query without a place: the prompt investigates before suggesting a new p
   for (const s of [evidence.current_page, `${evidence.hub_url} (finns)`, 'Välj C bara om ingen befintlig sida', 'nuvarande title och H1']) assert.ok(p.includes(s), `missing: ${s}`);
   assert.ok(buildPrompt({ ...base, type: 'broad', evidence: { ...evidence, hub_exists: false } }).includes('kan ändå finnas på sajten'));
 });
+
+test('a place page: the prompt also investigates the other place pages', () => {
+  const places = { pattern: 'https://k.example/stad/[ort]/bowling/', count: 40, shown: 12,
+    top: [{ page: 'https://k.example/stad/provstad/bowling/', position: 5.25, impressions: 90, clicks: 3, query: 'bowling provstad' }] };
+  for (const [type, pages, step] of [['near_top3', 2, 7], ['near_top3', 1, 6], ['low_ctr', 1, 5]]) {
+    const p = buildPrompt({ ...base, type, places, evidence: { pages } });
+    for (const s of [`\n${step}. Undersök om även övriga ortssidor`, 'en av 40 ortssidor', places.pattern, '"bowling provstad"', 'här de 1 med flest', 'Gäller bara den här orten']) {
+      assert.ok(p.includes(s), `${type} missing: ${s}`);
+    }
+    assert.ok(!buildPrompt({ ...base, type, evidence: { pages } }).includes('ortssidor'));
+  }
+});

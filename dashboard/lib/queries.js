@@ -180,8 +180,36 @@ export async function findings(db) {
   };
 }
 
-// Context for the prompt of one finding: the finding itself and the other
-// queries its page is shown for in the same period.
+// The other place pages of a finding's page (same address, another place) with
+// their numbers in the same period, most shown first.
+export const PLACE_LIMIT = 10;
+async function otherPlaces(db, f, group, from, to) {
+  const { before, after } = group;
+  const { results } = await db.prepare(
+    `SELECT p.id, p.url, q.query, SUM(d.clicks) AS clicks, SUM(d.impressions) AS impressions, SUM(d.pos_sum) AS pos_sum
+     FROM query_page_day d JOIN pages p ON p.id = d.page_id JOIN queries q ON q.id = d.query_id
+     WHERE d.site_id = ?1 AND d.date BETWEEN ?2 AND ?3 AND d.page_id <> ?4
+       AND substr(p.url, 1, length(?5)) = ?5 AND (?6 = '' OR substr(p.url, -length(?6)) = ?6)
+     GROUP BY d.page_id, d.query_id ORDER BY impressions DESC`,
+  ).bind(f.site_id, from, to, f.page_id, before, after).all();
+  const byPage = new Map();
+  for (const r of results) {
+    const place = r.url.slice(before.length, r.url.length - after.length);
+    if (!place || /[/?#]/.test(place)) continue;
+    // Rows come most shown first, so the first query of a page is its largest.
+    const p = byPage.get(r.id) ?? { page: r.url, clicks: 0, impressions: 0, pos_sum: 0, query: r.query };
+    p.clicks += r.clicks; p.impressions += r.impressions; p.pos_sum += r.pos_sum;
+    byPage.set(r.id, p);
+  }
+  const shown = [...byPage.values()].filter((p) => p.impressions > 0).sort((a, b) => b.impressions - a.impressions);
+  return {
+    pattern: `${before}[ort]${after}`, count: group.count, shown: shown.length,
+    top: shown.slice(0, PLACE_LIMIT).map(({ pos_sum, ...p }) => ({ ...p, position: pos_sum / p.impressions })),
+  };
+}
+
+// Context for the prompt of one finding: the finding itself, the other queries
+// its page is shown for in the same period and, for a place page, the others.
 export async function findingContext(db, id) {
   const f = await db.prepare(
     `SELECT f.id, f.type, f.value_clicks, f.evidence, f.site_id, f.page_id, s.label, s.property, p.url, p.market, q.query
@@ -205,9 +233,10 @@ export async function findingContext(db, id) {
       position: r.impressions ? r.pos_sum / r.impressions : null,
     }));
   }
+  const places = evidence.places && f.page_id && from && to ? await otherPlaces(db, f, evidence.places, from, to) : null;
   return {
     id: f.id, type: f.type, value: f.value_clicks, site: f.label || siteName(f.property),
-    page: f.url ?? evidence.hub_url ?? null, market: f.market, query: f.query, evidence, related,
+    page: f.url ?? evidence.hub_url ?? null, market: f.market, query: f.query, evidence, related, places,
   };
 }
 

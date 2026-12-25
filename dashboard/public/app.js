@@ -229,6 +229,9 @@ const TYPE_LABEL = { near_top3: 'Nära topp 3', low_ctr: 'Låg CTR', broad: 'Bre
 const openCount = (siteId) => state.findings?.items.filter((f) => f.siteId === siteId).length ?? 0;
 const shortDate = (d) => fmtDate(d);
 
+// A place page shares its layout with the others, so they are reviewed too.
+const placesNote = (e) => (e.places ? ` Sidan är en av ${nf.format(e.places.count)} ortssidor med samma upplägg: undersök om även de övriga ska ändras.` : '');
+
 function describe(f) {
   const e = f.evidence;
   const q = `”${f.query}”`;
@@ -280,13 +283,13 @@ function describe(f) {
     const shared = e.pages > 1 && e.pages <= 3 ? ` ${e.pages} sidor delar på sökfrågan, vilket kan hålla nere placeringen: överväg att samla innehållet på huvudsidan.` : '';
     return {
       title: `${q} ligger på plats ${fmtPos(e.position)} med ${nf.format(e.impressions)} visningar`,
-      text: `Förslag: stärk sidan för sökfrågan. Jämför med sidorna på plats 1–3, täck det de svarar på som sidan saknar, och länka hit från närliggande sidor på sajten.${shared}`,
+      text: `Förslag: stärk sidan för sökfrågan. Jämför med sidorna på plats 1–3, täck det de svarar på som sidan saknar, och länka hit från närliggande sidor på sajten.${shared}${placesNote(e)}`,
       evidence: `På plats ${e.target_position} väntas ${fmtCtr(e.expected_ctr_at_target)} CTR enligt din kurva, i dag ${fmtCtr(e.ctr)} (${nf.format(e.clicks)} klick).`,
     };
   }
   return {
     title: `${q}: plats ${fmtPos(e.position)} men bara ${fmtCtr(e.ctr)} CTR (väntat cirka ${fmtCtr(e.expected_ctr)})`,
-    text: `Förslag: skriv om titel och metabeskrivning så att de tydligare matchar ${q} och lockar till klick, till exempel med pris, antal eller ort.`,
+    text: `Förslag: skriv om titel och metabeskrivning så att de tydligare matchar ${q} och lockar till klick, till exempel med pris, antal eller ort.${placesNote(e)}`,
     evidence: `${nf.format(e.impressions)} visningar och ${nf.format(e.clicks)} klick. På plats ${fmtPos(e.position)} väntas ${fmtCtr(e.expected_ctr)} CTR enligt din kurva.`,
   };
 }
