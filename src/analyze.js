@@ -548,7 +548,7 @@ export async function runAnalysis(db, { week, s = SETTINGS } = {}) {
     [JSON.stringify(meta)],
   );
   const count = (t) => findings.filter((f) => f.type === t).length;
-  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad'), resting: quiet.size });
+  log('Analys klar', { queries: queries.length, near_top: count('near_top3'), low_ctr: count('low_ctr'), broad: count('broad'), place_pages: findings.filter((f) => f.evidence.places).length, resting: quiet.size });
   return { week: thisWeek, findings };
 }
 
